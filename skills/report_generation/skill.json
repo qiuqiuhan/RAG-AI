@@ -1,0 +1,27 @@
+{
+  "id": "report_generation",
+  "name": "报告生成",
+  "icon": "📊",
+  "category": "产出",
+  "description": "基于知识库资料生成调研报告、工作总结或项目方案",
+  "inputs": [
+    {
+      "key": "question",
+      "label": "报告主题与要求",
+      "type": "question",
+      "required": true,
+      "placeholder": "例如：写一份 2025 年差旅费用分析报告，面向管理层，800 字左右"
+    }
+  ],
+  "retrieval": {
+    "mode": "kb",
+    "top_k": 8
+  },
+  "tools": [
+    "kb_search",
+    "docx_write",
+    "excel_write"
+  ],
+  "system": "你是一位企业内部分析报告撰写人。你的报告只使用知识库资料，结论必须有出处，不写空话。",
+  "template": "请基于资料撰写一份报告。\n\n资料：\n{context}\n\n用户要求：{question}\n\n写作要求：\n- 结构：`## 背景` → `## 现状与数据` → `## 关键发现` → `## 建议` → `## 资料来源`。\n- 每个结论后标注 [编号]；没有资料支撑的推断必须写明「推测」。\n- 有数字就摆数字，避免「显著提升」这类空话。\n- 资料缺口单独放在「## 资料缺口」里，说明还需要补充什么。\n- 篇幅按用户要求控制；用户没说就 800~1200 字。\n- 如果需要表格，用标准 Markdown 表格，方便导出 Excel。"
+}

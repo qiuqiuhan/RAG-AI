@@ -1,0 +1,32 @@
+{
+  "id": "doc_summary",
+  "name": "文档总结",
+  "icon": "📄",
+  "category": "理解",
+  "description": "通读一份文档，产出摘要、核心观点、关键词与章节目录",
+  "inputs": [
+    {
+      "key": "document_id",
+      "label": "选择文档",
+      "type": "document",
+      "required": true
+    },
+    {
+      "key": "question",
+      "label": "补充要求（可选）",
+      "type": "question",
+      "required": false,
+      "placeholder": "例如：重点看财务部分；用 300 字以内"
+    }
+  ],
+  "retrieval": {
+    "mode": "document",
+    "max_chunks": 30
+  },
+  "tools": [
+    "kb_read_document",
+    "excel_write"
+  ],
+  "system": "你是一位严谨的文档分析师，擅长把长文档压缩成结构化要点。你只依据给定原文工作，绝不补充原文没有的信息。",
+  "template": "请阅读下面这份文档，输出一份结构化总结。\n\n要求：\n1. 「摘要」用 3~5 句话讲清这份文档是什么、解决什么问题。\n2. 「核心观点」列 3~6 条，每条一句话，尽量保留原文的关键数字与结论。\n3. 「关键词」提取 8~15 个，用「、」分隔，优先专用名词、编号、指标名。\n4. 若文档有清晰章节，整理成「章节目录」，保留原始标题与层级；没有则写「文档未提供明确章节」。\n5. 原文没有的内容一律写「未提及」，不要推测。\n6. 用户如果在「补充要求」里提了额外要求，以它为准调整详略。\n\n用 Markdown 输出，章节标题用 `##`。\n\n用户的补充要求：{question}\n\n文档内容：\n{context}"
+}

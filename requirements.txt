@@ -1,0 +1,37 @@
+streamlit>=1.40,<2.0
+chromadb>=0.5,<2.0
+sentence-transformers>=3.0,<6.0
+openai>=1.50,<3.0
+python-dotenv>=1.0,<2.0
+pymupdf>=1.24,<2.0
+python-docx>=1.1,<2.0
+pillow>=10,<14
+# ---- LangChain 运行时（LLM / Embeddings / 向量库 / 切块 / 检索 / Agent 编排）----
+# 对话模型：ChatOpenAI（src/langchain_llm.py）
+langchain-openai>=1.0,<2.0
+# 消息类型 / Runnable / Embeddings 抽象（版本由各集成包自动对齐）
+langchain-core>=1.0,<2.0
+# 向量库：langchain_chroma.Chroma（src/vector_store.py）
+langchain-chroma>=1.0,<2.0
+# 嵌入模型：HuggingFaceEmbeddings（src/vector_store.py）
+langchain-huggingface>=1.0,<2.0
+# 切块：RecursiveCharacterTextSplitter（src/chunker.py）
+langchain-text-splitters>=1.0,<2.0
+# BM25Retriever / HuggingFaceCrossEncoder（src/retriever.py，延迟导入）
+langchain-community>=0.4,<0.5
+# BM25Retriever 的底层实现
+rank-bm25>=0.2,<1.0
+# Agent 状态图编排：StateGraph（src/agent/loop.py）
+langgraph>=1.0,<2.0
+# 图片与扫描版 PDF 的本地 OCR（约 15MB，纯 CPU）。不需要可删掉这行，
+# 启动时会自动降级：普通文本照常，图片/扫描件提示安装。
+rapidocr-onnxruntime>=1.3,<2.0
+# 桌面窗口版（app_window.py）需要，只用网页/命令行可删掉这行
+pywebview>=5.0
+# Excel 读写：文档解析（.xlsx/.xlsm）与 excel_write 插件都要用
+openpyxl>=3.1,<4.0
+# 旧版 .xls 文档解析（xlsx/xlsm 用 openpyxl，不需要这行）
+xlrd>=2.0,<3.0
+
+# 生产部署（PostgreSQL / Redis / Docker）额外装:
+#   pip install -r requirements-server.txt

@@ -1,0 +1,21 @@
+# Streamlit 运行时配置：桌面窗口和网页两个入口共用
+[client]
+# viewer 模式会去掉右上角的 Deploy 按钮和「⋮」菜单
+toolbarMode = "viewer"
+showErrorDetails = true
+
+[server]
+headless = true            # 不要自动弹浏览器（窗口版由 app_window.py 负责打开）
+fileWatcherType = "none"   # 关掉文件监听，省 CPU，也不会因为改文件自动重跑
+maxUploadSize = 20         # 与 MAX_UPLOAD_MB 保持一致
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#26292E"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F7F8FA"
+textColor = "#1F2329"
+font = "sans serif"

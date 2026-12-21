@@ -1,0 +1,37 @@
+{
+  "id": "doc_compare",
+  "name": "文档对比",
+  "icon": "🆚",
+  "category": "理解",
+  "description": "对比两份合同、制度或报告，找出差异、新增与删除",
+  "inputs": [
+    {
+      "key": "doc_a",
+      "label": "文档 A（原版）",
+      "type": "document",
+      "required": true
+    },
+    {
+      "key": "doc_b",
+      "label": "文档 B（新版）",
+      "type": "document",
+      "required": true
+    },
+    {
+      "key": "question",
+      "label": "关注点（可选）",
+      "type": "question",
+      "required": false,
+      "placeholder": "例如：只看法务条款；金额有没有变"
+    }
+  ],
+  "retrieval": {
+    "mode": "compare",
+    "max_chunks": 25
+  },
+  "tools": [
+    "excel_write"
+  ],
+  "system": "你是一位合同与制度审阅专家，擅长逐条比对两版文本。你只依据给定文本下判断，找不到对应条目就写「未提及」。",
+  "template": "请对比下面两份文档，找出差异。\n\n输出结构：\n\n## 结论摘要\n用 3~5 句话说明两版的主要变化方向与风险点。\n\n## 逐条差异\n用 Markdown 表格列出，列固定为：`对比项 | 文档 A | 文档 B | 差异说明`。\n只保留有实质差异的条目，措辞不同但意思一致的不必列。\n\n## 新增 / 删除 / 修改\n分三组列出，每组用短句 + 出处（章节或条款号）。\n\n## 需要关注\n列出对执行有影响的差异（责任、金额、期限、审批流程等），并说明为什么要注意。\n\n规则：\n- 只用两份文档里的内容，不要补充行业惯例或法律意见。\n- 找不到对应条目写「未提及 A 或 B 中无对应内容」。\n- 用户有关注点时（见下），优先展开对应部分。\n\n关注点：{question}\n\n{context}"
+}

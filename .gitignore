@@ -1,0 +1,31 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+data/uploads/*
+data/chroma/*
+data/kb/
+data/knowledge_bases.json
+data/kb_state.json
+data/logs/
+data/.window-profile/
+!data/uploads/.gitkeep
+!data/chroma/.gitkeep
+models/
+data/profile.json
+data/avatar.png
+# Agent 运行时数据：权限、审计日志、沙箱、技能覆盖、导出文件
+data/agent/
+data/exports/
+# 平台运行时：账号/会话/API Key、操作日志、缓存、任务、模型档案
+data/auth/
+data/logs/
+data/cache/
+data/jobs/
+data/models.json
+data/models_state.json
+# 平台数据库（SQLite 兜底）、评估数据集与批次
+data/platform.db
+data/platform.db-wal
+data/platform.db-shm
+data/eval/

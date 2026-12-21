@@ -1,0 +1,21 @@
+# Caddy 反向代理：自动 HTTPS（Let's Encrypt），不用自己管证书。
+#
+# 两个域名：
+#   {$DOMAIN}        界面（Streamlit 8501）
+#   {$API_DOMAIN}    HTTP 接口（8600），默认 api.<DOMAIN>
+#
+# DOMAIN=localhost 时 Caddy 自动签发本地自签证书，适合内网试用；
+# 生产填真实域名（DNS 指到这台机器、放行 80/443）即可自动申请正式证书。
+
+{$DOMAIN} {
+	# 压缩与上传体积按需调
+	reverse_proxy app:8501
+}
+
+{$API_DOMAIN:api.{$DOMAIN}} {
+	encode gzip
+	# 上传 PDF 可能有几十 MB，给足缓冲
+	reverse_proxy app:8600 {
+		flush_interval -1
+	}
+}

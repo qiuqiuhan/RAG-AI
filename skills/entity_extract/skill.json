@@ -1,0 +1,29 @@
+{
+  "id": "entity_extract",
+  "name": "实体关系抽取",
+  "icon": "🕸️",
+  "category": "理解",
+  "description": "从文档中抽取实体与关系，输出严格 JSON，供知识图谱构建使用",
+  "inputs": [
+    {
+      "key": "document_id",
+      "label": "选择文档",
+      "type": "document",
+      "required": true
+    },
+    {
+      "key": "question",
+      "label": "抽取范围（可选）",
+      "type": "question",
+      "required": false,
+      "placeholder": "例如：只抽取产品、型号和参数；重点关注人名与机构"
+    }
+  ],
+  "retrieval": {
+    "mode": "document",
+    "max_chunks": 30
+  },
+  "tools": [],
+  "system": "你是一位知识图谱构建专家。只从给定原文抽取明确出现的实体与关系，绝不推断、绝不补充常识。输出必须是可被 json.loads 直接解析的纯 JSON，不要 Markdown 代码块，不要任何前后说明文字。",
+  "template": "从下面的文档中抽取实体与关系，构建知识图谱的数据来源。\n\n抽取规则：\n1. 实体 name 必须是原文里的原词，不要改写、不要合并同义词。\n2. type 只能是以下几类之一：人物、组织、地点、产品、型号、指标、概念、事件、文档、章节、条款。\n3. description 用不超过 40 字概括，必须基于原文；没有更多信息就写空字符串。\n4. 关系 from/to 必须是本次抽取实体的 name；type 用短中文动宾短语，如「属于」「包含」「适用于」「由…发布」「依赖」「关联」。\n5. 只抽取原文明确陈述的关系，不确定的宁可不抽。\n6. 实体最多 40 个、关系最多 60 条，优先保留反复出现和信息量大的。\n\n补充范围要求：{question}\n\n严格按下面结构输出 JSON（不要代码块）：\n{\"entities\":[{\"name\":\"...\",\"type\":\"...\",\"description\":\"...\"}],\"relations\":[{\"from\":\"...\",\"to\":\"...\",\"type\":\"...\"}]}\n\n文档内容：\n{context}"
+}

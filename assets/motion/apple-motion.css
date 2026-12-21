@@ -1,0 +1,440 @@
+/* ==========================================================================
+   Apple Motion Layer · v2
+   --------------------------------------------------------------------------
+   本文件是「界面切换动效」的唯一实现，由 src/ui_motion.py 在 CUSTOM_CSS
+   之后注入；app.py 里只保留曲线/时长 token 给涟漪、卡片等非切换动效取用。
+
+   规范（Apple HIG Motion）：
+   1. 曲线：standard  cubic-bezier(0.25, 0.1, 0.25, 1)
+            emphasis  cubic-bezier(0.2, 0, 0, 1)
+            不用 ease / linear 做界面过渡。
+   2. 时长：微交互 160ms（150–200）
+            标准视图切换 280ms（250–300）
+            版式变化 300ms，硬上限 500ms。
+   3. 表现：淡入 + 12px 轻微位移（横向 16px），不硬切。
+   4. 尺寸跳变：过渡进行到约 150ms 时叠 5px 高斯模糊，约 100ms 后清除
+      （blur bridge）。只给「整块视图」用 —— 小标题、提示条那种尺寸
+      模糊一下只会糊字，反而更糟。
+   5. 无障碍：prefers-reduced-motion 命中时降级为 100ms 纯交叉淡入，
+      无位移、无模糊、无缩放。
+
+   用法（网页前端）：给任意元素加 class="am-enter-up" 即可。
+   注意：本文件会被 st.html 注入，注释里不能出现尖括号包裹的标签名
+   （例如写成 div 标签的样子），否则 Streamlit 会把它当 HTML 解析，
+   整段样式被丢掉。ui_motion 里另有一道兜底处理。
+   用法（本项目）：类名已挂到 st-key-workspace_view_* 等既有结构上，
+   新页面只要沿用 st.container(key="workspace_view_xxx") 就自动带上。
+   ========================================================================== */
+
+:root {
+    /* --- 曲线 --- */
+    --am-ease-standard: cubic-bezier(0.25, 0.1, 0.25, 1);
+    --am-ease-emphasis: cubic-bezier(0.2, 0, 0, 1);
+
+    /* --- 时长 --- */
+    --am-dur-micro: 160ms;
+    --am-dur-standard: 280ms;
+    --am-dur-emphasis: 300ms;
+    --am-dur-switch: 220ms;  /* 整块页面切换：入场时长，比 standard 短 */
+
+    /* --- 位移与模糊桥 --- */
+    --am-shift-y: 8px;
+    --am-shift-x: 16px;
+    --am-blur: 5px;
+}
+
+/* ============================ 关键帧 ============================ */
+
+/* 进入：淡入 + 自下而上轻微位移 */
+@keyframes am-enter-up {
+    from { opacity: 0; transform: translate3d(0, var(--am-shift-y), 0); }
+    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* 进入：自右侧推入（面板、抽屉） */
+@keyframes am-enter-right {
+    from { opacity: 0; transform: translate3d(var(--am-shift-x), 0, 0); }
+    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* 进入：自左侧推入（返回上一层） */
+@keyframes am-enter-left {
+    from { opacity: 0; transform: translate3d(calc(var(--am-shift-x) * -1), 0, 0); }
+    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* 纯交叉淡入：reduced-motion 降级、等尺寸视图互换 */
+@keyframes am-crossfade {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+
+/* 模糊桥：280ms 里 0–40% 清晰 → 54%（≈150ms）5px → 90%（≈250ms）回清晰。
+   有效模糊窗口约 100ms，正好盖住布局跳变那一瞬；动画结束不残留 filter。 */
+@keyframes am-blur-bridge {
+    0%, 40%   { filter: blur(0); }
+    54%       { filter: blur(var(--am-blur)); }
+    90%, 100% { filter: blur(0); }
+}
+
+/* 弹窗：淡入 + 上浮，不做 scale 抖动 */
+@keyframes am-dialog-in {
+    from { opacity: 0; transform: translate3d(0, 10px, 0); }
+    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* ======================= 通用原语（可复用） ======================= */
+
+/* 进入 + 模糊桥：只给整块视图用。
+   注意 fill-mode 用 backwards 而不是 both：动画结束后回到元素本身的
+   样式（opacity:1 / transform:none / filter:none），不会留下永久的
+   filter 与 transform —— 那会额外生成层叠上下文，拖累滚动。 */
+.am-enter-up,
+.am-enter-right,
+.am-enter-left {
+    animation-duration: var(--am-dur-standard), var(--am-dur-standard);
+    animation-timing-function: var(--am-ease-emphasis), linear;
+    animation-fill-mode: backwards, backwards;
+    will-change: opacity, transform;
+}
+
+.am-enter-up    { animation-name: am-enter-up, am-blur-bridge; }
+.am-enter-right { animation-name: am-enter-right, am-blur-bridge; }
+.am-enter-left  { animation-name: am-enter-left, am-blur-bridge; }
+
+/* 不带模糊桥：小尺寸元素用这个，避免糊字 */
+.am-no-blur { animation-name: am-enter-up !important; }
+
+/* 交叉淡入（无位移，用于等尺寸视图互换） */
+.am-crossfade-in {
+    animation: am-crossfade var(--am-dur-standard) var(--am-ease-standard) both;
+}
+
+/* 列表逐条入场：父级加 .am-stagger，子项依次延后 40ms */
+.am-stagger > * {
+    animation: am-enter-up var(--am-dur-standard) var(--am-ease-emphasis) both;
+}
+.am-stagger > *:nth-child(1) { animation-delay: 0ms; }
+.am-stagger > *:nth-child(2) { animation-delay: 40ms; }
+.am-stagger > *:nth-child(3) { animation-delay: 80ms; }
+.am-stagger > *:nth-child(4) { animation-delay: 120ms; }
+.am-stagger > *:nth-child(5) { animation-delay: 160ms; }
+.am-stagger > *:nth-child(6) { animation-delay: 200ms; }
+.am-stagger > *:nth-child(n + 7) { animation-delay: 240ms; }
+
+/* ================== 项目内已有视图结构（Streamlit） ================== */
+
+/* 1) 主区视图切换（v4）
+   v2 用的是「12px 上浮 + 150ms 处 5px 高斯模糊 + 280ms」。实测下来这段
+   在内容密、面积大的页面上会把帧间隔拉到 22ms 以上，还出现 100ms 级的
+   长帧 —— 手感不是「顺」，是「黏」。原因是大面积 filter 动画每一帧都要
+   重新光栅化整块内容，同时两条 animation 叠在同一元素上，合成开销翻倍。
+   现在只留一条：6px 轻上浮 + 200ms 强调曲线。位移小到像内容自己落到
+   位置上，不再是「整页弹一下」。 */
+div[class*="st-key-workspace_view_"] {
+    animation: am-enter-up var(--am-dur-switch) var(--am-ease-emphasis) backwards;
+}
+
+/* 2) 「问助手」新插入的一列：从右侧 16px 推入，宽度不再硬跳 → 带模糊桥 */
+@keyframes am-panel-in {
+    from { opacity: 0; transform: translate3d(var(--am-shift-x), 0, 0); }
+    to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+div[data-testid="stColumn"]:has(.st-key-chat_col) {
+    animation: am-panel-in var(--am-dur-switch) var(--am-ease-emphasis) backwards;
+}
+
+/* 3) 右栏详情 ↔ 助手：面板内局部换内容，尺寸基本不变 → 只淡入上浮，不模糊 */
+div.st-key-chat_col .detail-wrap,
+div.st-key-chat_col .detail-empty,
+.panel-title,
+.panel-sub {
+    animation: am-enter-up var(--am-dur-standard) var(--am-ease-emphasis) backwards;
+}
+.panel-sub { animation-delay: 40ms; }
+
+/* 4) 弹窗：自带遮罩压暗，位移 10px，不加模糊（里面全是文字） */
+div[data-testid="stDialog"] {
+    animation: am-dialog-in var(--am-dur-standard) var(--am-ease-emphasis) backwards;
+}
+
+/* 5) 提示条：短生命周期元素，只做轻微上浮 */
+.notice {
+    animation: am-enter-up var(--am-dur-standard) var(--am-ease-emphasis) backwards;
+}
+
+/* 6) 三栏宽度变化：强调曲线 300ms，收起/展开时不「啪」地跳 */
+div[data-testid="stColumn"]:has(.st-key-nav_col),
+div[data-testid="stColumn"]:has(.st-key-lib_col),
+div[data-testid="stColumn"]:has(.st-key-chat_col) {
+    transition: flex-basis var(--am-dur-emphasis) var(--am-ease-emphasis),
+                width var(--am-dur-emphasis) var(--am-ease-emphasis);
+}
+
+/* ====================== 微交互（160ms，标准曲线） ====================== */
+/* 只补不触发布局的属性；transform 交给各控件自己的按压规则，
+   避免同一元素上两条 transition 抢 transform。 */
+.stApp button,
+.stApp [role="button"],
+.stApp [data-baseweb="input"] > div,
+.stApp [data-baseweb="select"] > div,
+.stApp input,
+.stApp textarea,
+.stApp [data-testid="stCheckbox"] > label > span:first-child,
+.stApp [data-testid="stToggle"] label > div {
+    transition-duration: var(--am-dur-micro);
+    transition-timing-function: var(--am-ease-standard);
+}
+
+/* 卡片 / 头像按钮这类悬停反馈：微交互档 160ms */
+.stat-card,
+div.st-key-chat_head button {
+    transition-duration: var(--am-dur-micro);
+    transition-timing-function: var(--am-ease-standard);
+}
+
+/* 分段控件（助手↔详情）的选中胶囊属于「控件内选择」，不是悬停反馈：
+   按标准切换档 280ms + 强调曲线走，跟 iOS 分段控件的手感一致。
+   具体 transition 写在 app.py 的 panel_switch 规则里，时长取 --t-base。 */
+
+/* ================= 按压与控件切换（v3） =================
+   v2 的按压是 160ms 双向、曲线带过冲（1.4），点下去会先“弹大”一点再回落，
+   连续点侧栏时整列在抖。这里换成高阻尼 spring 的近似曲线，并且做出
+   「进快出慢」：按下 100ms 收，松手 320ms 回。CSS 的 transition 允许
+   在 :active 里单独改时长，这是最接近 iOS 手感又不过冲的写法。 */
+:root {
+    --am-ease-press: cubic-bezier(0.32, 0.72, 0, 1); /* 高阻尼，末端不越过 1 */
+    --am-dur-press: 100ms;
+    --am-dur-release: 320ms;
+}
+
+.stApp button:not(:disabled),
+.stApp [role="button"]:not([aria-disabled="true"]) {
+    transition: transform var(--am-dur-release) var(--am-ease-press),
+                filter var(--am-dur-release) var(--am-ease-press),
+                background-color var(--am-dur-micro) var(--am-ease-standard),
+                border-color var(--am-dur-micro) var(--am-ease-standard),
+                color var(--am-dur-micro) var(--am-ease-standard),
+                box-shadow var(--am-dur-release) var(--am-ease-press),
+                opacity var(--am-dur-micro) var(--am-ease-standard) !important;
+    transform-origin: center;
+}
+
+/* 按下时整体压暗 6%：白底按钮变浅灰、蓝底变深蓝，不用为每种配色单独写 */
+.stApp button:not(:disabled):active,
+.stApp [role="button"]:active {
+    transform: scale(0.975);
+    filter: brightness(0.94);
+    transition-duration: var(--am-dur-press) !important;
+}
+
+/* 整行宽的侧栏项：幅度调小，整列一起缩会显得毛躁 */
+[class*="st-key-nav_"] button:active,
+div.st-key-nav_col button[data-testid="stPopoverButton"]:active,
+div[class*="st-key-navsub_"] button:active {
+    transform: scale(0.986) !important;
+}
+
+/* 纯图标按钮：可以按得重一点，反馈才看得见 */
+div[class*="st-key-docrow_"] button:active,
+.stApp [data-testid="stBaseButton-borderlessIcon"]:active,
+.stApp [data-testid="stBaseButton-minimal"]:active {
+    transform: scale(0.92) !important;
+}
+
+/* ============ 等待期动效（v5）：把 400ms 的空窗变成有节奏的过渡 ============
+   实测一次切页：点击到新内容出现约 410ms，其中前 220ms 前端只是发了请求、
+   画面完全静止，之后 220–640ms 才把所有元素标成 data-stale="true"。
+   这段静止才是"卡"的来源 —— 帧率再高，画面不动也一样是卡。
+   所以这里做两件事，全部走合成层（transform / opacity），不吃主线程：
+
+   1) 顶部扫一条 2px 进度线，用 data-stale="true" 当运行信号（Streamlit
+      在跑脚本时会把所有元素容器的 data-stale 置 true，跑完自动归零，
+      所以不需要任何 JS，也不会残留）。
+   2) 主区在等待期间轻微压暗，新内容到位后随入场动画抬回 1，避免"旧内容
+      忽然消失 → 新内容凭空出现"的硬切。 */
+@keyframes am-wait-bar {
+    from { transform: translate3d(-110%, 0, 0); }
+    to   { transform: translate3d(460%, 0, 0); }
+}
+
+body::after {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 22vw;
+    height: 3px;
+    border-radius: 0 999px 999px 0;
+    /* 两端透明、中段实色：扫过去像一道光，不是一根生生搬动的棍子 */
+    background: linear-gradient(90deg,
+                rgba(10, 102, 214, 0) 0%,
+                #0A66D6 32%,
+                #4D9BFF 72%,
+                rgba(77, 155, 255, 0) 100%);
+    box-shadow: 0 1px 7px rgba(10, 102, 214, .38);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 2147483000;
+    transform: translate3d(-110%, 0, 0);
+    /* 只动 transform / opacity：这两个由合成线程接管，主线程被 React
+       重建堵住 150ms 时它照样按刷新率一帧一帧走，高刷屏上不会顿。 */
+    will-change: transform, opacity;
+    transition: opacity 150ms linear;
+}
+
+/* 按下就起跑，盖住「请求已发出、前端还没标 stale」的前 200ms */
+body:has(div.st-key-nav_col button:active)::after,
+body:has(div[class*="st-key-navsub_"] button:active)::after,
+body:has([data-stale="true"])::after {
+    opacity: 1;
+    animation: am-wait-bar 620ms cubic-bezier(.42, .04, .58, .96) infinite;
+}
+
+/* 等待期主区不压暗。试过 dim 到 .74：Streamlit 的 data-stale 比真正渲染
+   晚一拍（内容已经换好了、stale 还挂着），新页面会被压暗几百毫秒，看起来
+   像「加载完了还发灰」，比不压更糟。等待感交给上面那条扫光，页面本身不动。 */
+
+/* 表单类大控件不做缩放，只补颜色过渡（缩放会带动内部文字发虚） */
+.stApp [data-baseweb="select"] > div:active,
+.stApp [data-baseweb="input"] > div:active {
+    transform: none !important;
+}
+
+/* ============ 侧栏导航：点击到 rerun 回来之间的反馈（v4） ============
+   Streamlit 点一下要等服务端跑完一轮才换选中态（实测 300–450ms），
+   这段时间按钮毫无变化，手感就是「点了没反应」→ 再点一次 → 更卡。
+   所以按下瞬间先把选中底色压上去，松手后 rerun 回来的 primary 态正好
+   接上这个颜色，中间没有空档。只给未选中的项加，避免盖掉 primary 的蓝底。 */
+div.st-key-nav_col button[kind="secondary"]:active,
+div.st-key-nav_col button[data-testid="stPopoverButton"]:active,
+div[class*="st-key-navsub_"] button[kind="secondary"]:active {
+    background-color: rgba(10, 102, 214, .10) !important;
+    color: #0A66D6 !important;
+    border-color: rgba(10, 102, 214, .18) !important;
+}
+div.st-key-nav_col button[kind="secondary"]:active [data-testid="stIconMaterial"],
+div[class*="st-key-navsub_"] button[kind="secondary"]:active [data-testid="stIconMaterial"] {
+    color: #0A66D6 !important;
+}
+
+/* 接着把这段颜色挂到 :focus 上：手指/鼠标点一下就抬起，:active 只活几十
+   毫秒，剩下的 300ms 依旧空白。焦点会一直留在这个按钮上直到 rerun 把
+   节点换掉，正好用颜色把这段等待填满。rerun 回来后 primary 拿回蓝底白字，
+   焦点同时丢失，不会有残留高亮。 */
+div.st-key-nav_col button[kind="secondary"]:focus,
+div[class*="st-key-navsub_"] button[kind="secondary"]:focus {
+    background-color: rgba(10, 102, 214, .10) !important;
+    color: #0A66D6 !important;
+    border-color: rgba(10, 102, 214, .18) !important;
+    outline: none !important;
+    box-shadow: none !important;
+}
+div.st-key-nav_col button[kind="secondary"]:focus [data-testid="stIconMaterial"],
+div[class*="st-key-navsub_"] button[kind="secondary"]:focus [data-testid="stIconMaterial"] {
+    color: #0A66D6 !important;
+}
+
+/* Tab：文字与胶囊底补间；选中下划线是真实节点，让它也跟着滑 */
+div[data-testid="stTab"] {
+    transition: color var(--am-dur-micro) var(--am-ease-standard),
+                background-color var(--am-dur-micro) var(--am-ease-standard) !important;
+}
+.react-aria-SelectionIndicator {
+    transition: transform 240ms var(--am-ease-press),
+                width 240ms var(--am-ease-press) !important;
+}
+
+/* 下拉菜单、popover：从触发点附近「长出来」而不是硬闪。
+   180ms、从 0.965 放大，origin 放上沿，跟 iOS 的菜单展开一致。 */
+@keyframes am-pop-in {
+    from { opacity: 0; transform: scale(0.965) translate3d(0, -4px, 0); }
+    to   { opacity: 1; transform: none; }
+}
+div[data-testid="stPopoverBody"] {
+    transform-origin: top center;
+    animation: am-pop-in 180ms var(--am-ease-emphasis) backwards;
+}
+div[data-baseweb="popover"] [data-baseweb="menu"],
+div[data-baseweb="popover"] ul[role="listbox"] {
+    transform-origin: top center;
+    animation: am-pop-in 160ms var(--am-ease-emphasis) backwards;
+}
+
+/* ====================== 无障碍：减少动态效果 ====================== */
+/* 系统开启「减弱动态效果」后：位移、模糊、缩放全部去掉，
+   只保留 100ms 纯交叉淡入 —— 层级变化仍可感知，但不晃眼。 */
+@media (prefers-reduced-motion: reduce) {
+    .am-enter-up,
+    .am-enter-right,
+    .am-enter-left,
+    .am-crossfade-in,
+    .am-stagger > *,
+    div[class*="st-key-workspace_view_"],
+    div.st-key-chat_col .detail-wrap,
+    div.st-key-chat_col .detail-empty,
+    .panel-title,
+    .panel-sub,
+    div[data-testid="stColumn"]:has(.st-key-chat_col),
+    div[data-testid="stDialog"],
+    .notice {
+        animation: am-crossfade 100ms linear both !important;
+        animation-delay: 0ms !important;
+        will-change: auto !important;
+    }
+
+    /* 悬停 / 按下的位移与缩放一并取消，只留颜色变化 */
+    .stApp button,
+    .stApp [role="button"],
+    .stat-card,
+    [class*="st-key-nav_"] button,
+    div.st-key-chat_col [role="radiogroup"] button {
+        transition-duration: 0ms !important;
+    }
+    .stApp button:active,
+    .stApp [role="button"]:active,
+    .stat-card:hover,
+    [class*="st-key-nav_"] button:active,
+    div.st-key-chat_col [role="radiogroup"] button:active,
+    div.st-key-mode_bar [role="radiogroup"] button:active {
+        transform: none !important;
+    }
+    /* 弹层与菜单不做缩放展开，直接出现 */
+    div[data-testid="stPopoverBody"],
+    div[data-baseweb="popover"] [data-baseweb="menu"],
+    div[data-baseweb="popover"] ul[role="listbox"],
+    .react-aria-SelectionIndicator {
+        animation: none !important;
+        transition: none !important;
+    }
+    /* 等待期的进度条与压暗一起去掉：这类动效对晕动敏感的用户是负担 */
+    body::after {
+        animation: none !important;
+        opacity: 0 !important;
+    }
+}
+
+/* ============ 真前端 SPA：需要「退出」动画时用 View Transitions ============
+   Streamlit 的 rerun 会原地销毁旧 DOM，CSS 拿不到「旧视图」做退场；
+   搬到 React / Vue 时把下面一段打开，即可获得成对的旧出 / 新进过渡
+   （同样遵守 reduced-motion，浏览器会跳过整个过渡）。
+
+   @view-transition { navigation: auto; }
+
+   ::view-transition-old(root) {
+       animation: am-vt-out 180ms var(--am-ease-standard) both;
+   }
+   ::view-transition-new(root) {
+       animation: am-vt-in 280ms var(--am-ease-emphasis) both;
+   }
+   @keyframes am-vt-out {
+       from { opacity: 1; transform: translate3d(0, 0, 0); }
+       to   { opacity: 0; transform: translate3d(0, -8px, 0); }
+   }
+   @keyframes am-vt-in {
+       from { opacity: 0; transform: translate3d(0, 12px, 0); filter: blur(5px); }
+       54%  { filter: blur(5px); }
+       to   { opacity: 1; transform: translate3d(0, 0, 0); filter: blur(0); }
+   }
+   ========================================================================== */

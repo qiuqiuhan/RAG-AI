@@ -1,0 +1,38 @@
+{
+  "port": 8700,
+  "nodes_before": 1537,
+  "styles_before": 9,
+  "first_content_ms": 432,
+  "nodes_after": 884,
+  "styles_after": 10,
+  "cdp_delta": {
+    "TaskDuration": 0.6773,
+    "ScriptDuration": 0.2078,
+    "RecalcStyleDuration": 0.1125,
+    "LayoutDuration": 0.0952,
+    "RecalcStyleCount": 73,
+    "LayoutCount": 22,
+    "Nodes": -1585,
+    "JSHeapUsedSize": -3307856
+  },
+  "frames": {
+    "count": 162,
+    "avg_ms": 18.5,
+    "p50": 17,
+    "p95": 17,
+    "max": 134,
+    "over_32ms": 6
+  },
+  "longtasks": [
+    {
+      "start": 273,
+      "dur": 157
+    }
+  ],
+  "longtask_total_ms": 157,
+  "dom_mutations": {
+    "added": 18,
+    "removed": 22,
+    "styles": 11
+  }
+}

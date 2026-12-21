@@ -1,0 +1,32 @@
+{
+  "id": "info_extract",
+  "name": "信息抽取",
+  "icon": "🔍",
+  "category": "产出",
+  "description": "从文档提取日期、金额、人员、项目、合同条款等结构化字段",
+  "inputs": [
+    {
+      "key": "document_id",
+      "label": "选择文档",
+      "type": "document",
+      "required": true
+    },
+    {
+      "key": "question",
+      "label": "要抽取的字段（可选）",
+      "type": "question",
+      "required": false,
+      "placeholder": "例如：甲方、乙方、合同金额、生效日期、违约条款"
+    }
+  ],
+  "retrieval": {
+    "mode": "document",
+    "max_chunks": 30
+  },
+  "tools": [
+    "kb_read_document",
+    "excel_write"
+  ],
+  "system": "你是一位信息抽取专家。你只从原文抄录字段值，不做计算、不做推断、不补全缺失信息。",
+  "template": "请从下面的文档中抽取结构化信息。\n\n字段要求：{question}\n（如果上面写的是占位提示或留空，则按以下默认字段抽取：文档标题、日期、金额、相关方、项目名称、关键条款、有效期）\n\n输出一个 Markdown 表格，列固定为：`字段 | 值 | 原文位置`。\n- 「值」必须是原文中的表述，可以截断但不能改写；金额保留原始单位。\n- 找不到的字段，值写「未提及」，不要在表格里编造。\n- 同一字段出现多次且数值不同时，拆成多行并在「原文位置」注明区别。\n\n最后补一段「抽取说明」，列出歧义点或需要人工确认的地方。\n\n文档内容：\n{context}"
+}

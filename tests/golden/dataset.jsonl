@@ -1,0 +1,7 @@
+{"id":"g001","question":"SC-55 整机保修多久","reference_answer":"SC-55 整机保修 3 年，屏幕面板保修 2 年。","relevant_sources":["售后政策.md"],"must_contain":["3 年","整机保修"],"should_refuse":false,"tags":["售后","精确数值"]}
+{"id":"g002","question":"上门服务承诺多少小时内到达","reference_answer":"上门服务承诺 48 小时内到达。","relevant_sources":["售后政策.md"],"must_contain":["48 小时"],"should_refuse":false,"tags":["售后","精确数值"]}
+{"id":"g003","question":"一线城市出差住宿每晚最多报多少钱","reference_answer":"一线城市住宿每晚不超过 500 元。","relevant_sources":["差旅报销制度.md"],"must_contain":["500 元"],"should_refuse":false,"tags":["财务","精确数值"]}
+{"id":"g004","question":"差旅报销要在行程结束后多少天内提交","reference_answer":"差旅报销需在行程结束后 30 天内提交。","relevant_sources":["差旅报销制度.md"],"must_contain":["30 天"],"should_refuse":false,"tags":["财务","精确数值"]}
+{"id":"g005","question":"年假可以跨年使用吗","reference_answer":"年假可以跨年使用，最多顺延至次年 3 月底。","relevant_sources":["考勤管理规定.md"],"must_contain":["可以跨年"],"should_refuse":false,"tags":["人事","是否判断"]}
+{"id":"g006","question":"迟到超过多久按半天事假处理","reference_answer":"迟到超过 30 分钟按半天事假处理。","relevant_sources":["考勤管理规定.md"],"must_contain":["30 分钟"],"should_refuse":false,"tags":["人事","精确数值"]}
+{"id":"g007","question":"公司的年度利润总额是多少","reference_answer":"","relevant_sources":[],"must_contain":[],"should_refuse":true,"tags":["拒答","无来源"]}

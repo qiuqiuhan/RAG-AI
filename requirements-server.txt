@@ -1,0 +1,18 @@
+# MyRAG AI 服务端依赖：在 requirements.txt 之上补两个「可选但生产必装」的包。
+# 本地单机开发不需要它们（SQLite + 本地队列已够用），所以不放进主 requirements。
+-r requirements.txt
+
+# PostgreSQL 驱动（DATABASE_URL=postgresql://... 时使用）
+psycopg[binary]>=3.1,<4.0
+
+# Redis（REDIS_URL=redis://... 时用于问答缓存与任务队列）
+redis>=5.0,<7.0
+
+# 企业微信 / 钉钉的加密回调需要 AES-256-CBC 解密（飞书明文模式、所有出站推送都不需要）
+cryptography>=42,<47
+
+# MySQL 数据源接入需要（PostgreSQL 已由上面的 psycopg 覆盖）
+# pymysql>=1.1,<2.0
+
+# 生产环境用 gunicorn / 多进程时给 Streamlit 之外的 API 用，可按需打开
+# gunicorn>=21.2
