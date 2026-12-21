@@ -46,10 +46,8 @@ def check_static() -> None:
     整段 <style> 被丢掉——页面直接退化成 Streamlit 默认样式（曾经踩过：
     一句 CSS 注释里写了 svg 标签名，全站样式集体失效）。这条检查不依赖浏览器。
     """
-    src = Path(ROOT, "app.py").read_text(encoding="utf-8")
-    start = src.index('CUSTOM_CSS = """')
-    end = src.index('"""', start + len('CUSTOM_CSS = """'))
-    css = src[start:end]
+    # 样式已从 app.py 抽到 assets/styles/app.css（app.py 运行时读文件注入）
+    css = Path(ROOT, "assets", "styles", "app.css").read_text(encoding="utf-8")
     stray = [
         line.strip()[:80]
         for line in css.splitlines()

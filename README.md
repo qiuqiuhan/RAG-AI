@@ -2199,8 +2199,8 @@ myrag_ai_starter/
 ├── run-window.bat             # Windows 双击启动（桌面窗口）
 ├── cli.py                     # 命令行入口：终端问答、索引管理、技能与 Agent
 ├── run-cli.bat                # Windows 双击启动（命令行）
-├── app.py                     # 界面层：三栏工作台（问答 / 技能 / Agent 三种模式）
-├── api.py                     # HTTP 接口：问答、检索、上传、删除、技能、Agent
+├── app.py                     # Streamlit 入口：页面配置 → 样式注入 → 登录门 → 三栏工作台渲染
+├── api.py                     # HTTP 入口薄壳：python api.py 启动；实现在 src/http_api/（兼容 from api import Handler）
 ├── run-api.bat                # Windows 双击启动（HTTP 接口）
 ├── check_config.py            # 配置自检（含存储/缓存/监控/评估状态）
 ├── eval.py                    # 评估命令行：init / bootstrap / run / runs / gate / show
@@ -2317,6 +2317,19 @@ myrag_ai_starter/
 │           ├── notify.py      # email_send / webhook_send
 │           ├── mcp.py         # mcp_list_tools / mcp_call
 │           └── skills_tool.py # run_skill
+│   ├── http_api/              # HTTP 接口包（原 api.py 按路由拆分）
+│   │   ├── base.py            #   HandlerBase：鉴权 / 限流 / 统一响应 / GET·POST·DELETE 分发骨架
+│   │   ├── handler.py         #   Handler：各领域路由 Mixin 的组合
+│   │   ├── routes/            #   按业务域拆分：knowledge / chat / admin / integrations / decisions / ecosystem / frontier
+│   │   ├── payloads.py        #   响应载荷组装（settings / models / profile）
+│   │   ├── multipart.py       #   上传表单解析
+│   │   └── server.py          #   LoggedHTTPServer + main()
+│   └── ui/                    # 界面组件包（原 app.py 按页拆出）
+│       ├── components.py      #   版式原语、小工具、flash、dialog_rerun
+│       ├── chat.py            #   气泡、引用标注、流式输出、Agent/工作流轨迹、工具面板
+│       ├── deps.py            #   登录后才加载的重型依赖（chromadb / openai 等）
+│       └── dialogs/           #   各弹窗：preview / task_center / stats / workflow / admin / knowledge / ops / ai_hub / system / integrations / decisions / ecosystem / frontier / production
+├── assets/styles/             # 界面样式：app.css（全站主题）、admin.css（管理后台）
 ├── models/                    # 重排模型（不入库）
 ├── data/
 │   ├── platform.db            # 业务数据（未配 DATABASE_URL 时的 SQLite）
