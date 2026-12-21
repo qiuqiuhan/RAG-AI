@@ -88,6 +88,9 @@ MAX_BODY = int(MAX_UPLOAD_MB * 1024 * 1024) + 1024 * 1024
 _SETTINGS_RETRIEVAL_KEY = "retrieval_settings"
 
 
+from .routing import match_route
+
+
 class HandlerBase(BaseHTTPRequestHandler):
     """所有路由 Mixin 的公共基类（原 api.py Handler 的底座部分）。"""
 
@@ -350,171 +353,11 @@ class HandlerBase(BaseHTTPRequestHandler):
             self._send(404, {"error": str(exc).strip("'")})
             return
 
-        if path in ("/health", "/"):
-            return self._r_get_health(path, parsed)
-        elif path == "/documents":
-            return self._r_get_documents(path, parsed)
-        elif path == "/stats":
-            # 当前库也要过 ACL：和 /stats/<id> 同一道闸门，不能因为没带 id 就跳过
-            return self._r_get_stats(path, parsed)
-        elif path.startswith("/stats/"):
-            return self._r_get_stats_prefix(path, parsed)
-        elif path == "/ops":
-            return self._r_get_ops(path, parsed)
-        elif path == "/settings":
-            return self._r_get_settings(path, parsed)
-        elif path == "/profile":
-            return self._r_get_profile(path, parsed)
-        elif path.startswith("/ops/"):
-            return self._r_get_ops_prefix(path, parsed)
-        elif path.startswith("/documents/") and path.endswith("/versions"):
-            return self._r_get_documents_versions(path, parsed)
-        elif path == "/versions":
-            return self._r_get_versions(path, parsed)
-        elif path == "/summaries":
-            return self._r_get_summaries(path, parsed)
-        elif path.startswith("/summaries/document/"):
-            return self._r_get_summaries_document_prefix(path, parsed)
-        elif path == "/summaries/kb":
-            return self._r_get_summaries_kb(path, parsed)
-        elif path == "/graph":
-            return self._r_get_graph(path, parsed)
-        elif path == "/graph/nebula":
-            # 与旧版 Streamlit 完全同一套渲染：src/nebula.py 的交互画布
-            return self._r_get_graph_nebula(path, parsed)
-        elif path == "/graph/search":
-            return self._r_get_graph_search(path, parsed)
-        elif path == "/memories":
-            return self._r_get_memories(path, parsed)
-        elif path == "/models/capabilities":
-            # 统一模型适配层：五类能力一处可读，telemetry_kind 用于监控聚合
-            return self._r_get_models_capabilities(path, parsed)
-        elif path == "/models/routes":
-            return self._r_get_models_routes(path, parsed)
-        elif path == "/workflows":
-            return self._r_get_workflows(path, parsed)
-        elif path.startswith("/workflows/"):
-            return self._r_get_workflows_prefix(path, parsed)
-        elif path == "/chats":
-            return self._r_get_chats(path, parsed)
-        elif path.startswith("/chats/") and path.endswith("/export"):
-            return self._r_get_chats_export(path, parsed)
-        elif path.startswith("/chats/"):
-            return self._r_get_chats_prefix(path, parsed)
-        elif path == "/permissions":
-            return self._r_get_permissions(path, parsed)
-        elif path == "/knowledge_bases":
-            return self._r_get_knowledge_bases(path, parsed)
-        elif path == "/skills":
-            return self._r_get_skills(path, parsed)
-        elif path == "/tools":
-            return self._r_get_tools(path, parsed)
-        elif path == "/me":
-            return self._r_get_me(path, parsed)
-        elif path == "/models":
-            return self._r_get_models(path, parsed)
-        elif path == "/jobs":
-            return self._r_get_jobs(path, parsed)
-        elif path == "/logs":
-            return self._r_get_logs(path, parsed)
-        elif path == "/users":
-            return self._r_get_users(path, parsed)
-        elif path == "/api_keys":
-            return self._r_get_api_keys(path, parsed)
-        elif path.startswith("/api_keys/") and path.endswith("/usage"):
-            return self._r_get_api_keys_usage(path, parsed)
-        elif path == "/cache":
-            return self._r_get_cache(path, parsed)
-        elif path == "/metrics":
-            return self._r_get_metrics(path, parsed)
-        elif path == "/api_usage":
-            return self._r_get_api_usage(path, parsed)
-        elif path == "/usage":
-            return self._r_get_usage(path, parsed)
-        elif path == "/usage/quota":
-            return self._r_get_usage_quota(path, parsed)
-        elif path == "/system_logs":
-            return self._r_get_system_logs(path, parsed)
-        elif path == "/rbac":
-            return self._r_get_rbac(path, parsed)
-        elif path == "/circuit/status":
-            return self._r_get_circuit_status(path, parsed)
-        elif path == "/backups":
-            return self._r_get_backups(path, parsed)
-        elif path.startswith("/backups/") and path.endswith("/verify"):
-            return self._r_get_backups_verify(path, parsed)
-        elif path == "/migrations/status":
-            return self._r_get_migrations_status(path, parsed)
-        elif path == "/index/fingerprint":
-            return self._r_get_index_fingerprint(path, parsed)
-        elif path == "/eval/datasets":
-            return self._r_get_eval_datasets(path, parsed)
-        elif path == "/eval/runs":
-            return self._r_get_eval_runs(path, parsed)
-        elif path.startswith("/eval/runs/"):
-            return self._r_get_eval_runs_prefix(path, parsed)
-        elif path == "/integrations":
-            return self._r_get_integrations(path, parsed)
-        elif path.startswith("/integrations/"):
-            return self._r_get_integrations_prefix(path, parsed)
-        elif path == "/decisions":
-            return self._r_get_decisions(path, parsed)
-        elif path == "/decisions/runs":
-            return self._r_get_decisions_runs(path, parsed)
-        elif path.startswith("/decisions/runs/"):
-            return self._r_get_decisions_runs_prefix(path, parsed)
-        elif path == "/decisions/tickets":
-            return self._r_get_decisions_tickets(path, parsed)
-        elif path.startswith("/decisions/tickets/"):
-            return self._r_get_decisions_tickets_prefix(path, parsed)
-        elif path == "/decisions/plan":
-            return self._r_get_decisions_plan(path, parsed)
-        elif path == "/decisions/crosskb":
-            return self._r_get_decisions_crosskb(path, parsed)
-        elif path == "/decisions/advice":
-            return self._r_get_decisions_advice(path, parsed)
-        elif path == "/ecosystem":
-            return self._r_get_ecosystem(path, parsed)
-        elif path == "/ecosystem/market":
-            return self._r_get_ecosystem_market(path, parsed)
-        elif path == "/ecosystem/plugins":
-            return self._r_get_ecosystem_plugins(path, parsed)
-        elif path == "/ecosystem/developers":
-            return self._r_get_ecosystem_developers(path, parsed)
-        elif path == "/ecosystem/apps":
-            return self._r_get_ecosystem_apps(path, parsed)
-        elif path == "/ecosystem/tenants":
-            return self._r_get_ecosystem_tenants(path, parsed)
-        elif path.startswith("/ecosystem/tenants/"):
-            return self._r_get_ecosystem_tenants_prefix(path, parsed)
-        elif path == "/ecosystem/plans":
-            return self._r_get_ecosystem_plans(path, parsed)
-        elif path == "/ecosystem/invoices":
-            return self._r_get_ecosystem_invoices(path, parsed)
-        elif path.startswith("/ecosystem/invoices/"):
-            return self._r_get_ecosystem_invoices_prefix(path, parsed)
-        elif path == "/ecosystem/docs":
-            return self._r_get_ecosystem_docs(path, parsed)
-        elif path == "/ecosystem/events":
-            return self._r_get_ecosystem_events(path, parsed)
-        elif path == "/frontier":
-            return self._r_get_frontier(path, parsed)
-        elif path == "/frontier/capabilities":
-            return self._r_get_frontier_capabilities(path, parsed)
-        elif path == "/frontier/runs":
-            return self._r_get_frontier_runs(path, parsed)
-        elif path.startswith("/frontier/runs/"):
-            return self._r_get_frontier_runs_prefix(path, parsed)
-        elif path == "/frontier/trend":
-            return self._r_get_frontier_trend(path, parsed)
-        elif path == "/frontier/patches":
-            return self._r_get_frontier_patches(path, parsed)
-        elif path == "/frontier/media/capabilities":
-            return self._r_get_frontier_media_capabilities(path, parsed)
-        elif path == "/frontier/roles":
-            return self._r_get_frontier_roles(path, parsed)
-        else:
+        handler = match_route("GET", path)
+        if handler is None:
             self._send(404, {"error": f"未知路径 {path}"})
+            return
+        return getattr(self, handler)(path, parsed)
 
     def do_POST(self) -> None:  # noqa: N802
         self._start_request()
@@ -544,138 +387,11 @@ class HandlerBase(BaseHTTPRequestHandler):
             return
         try:
             self._select_kb()
-            if parsed.path == "/profile/avatar":
-                return self._r_post_profile_avatar(path, parsed)
-            elif parsed.path == "/upload":
-                return self._r_post_upload(path, parsed)
-            elif parsed.path in ("/query", "/search"):
-                return self._r_post_query_search(path, parsed)
-            elif parsed.path == "/knowledge_bases":
-                return self._r_post_knowledge_bases(path, parsed)
-            elif (
-                parsed.path.startswith("/knowledge_bases/")
-                and parsed.path.endswith("/rename")
-            ):
-                return self._r_post_knowledge_bases_rename(path, parsed)
-            elif (
-                parsed.path.startswith("/knowledge_bases/")
-                and parsed.path.endswith("/activate")
-            ):
-                return self._r_post_knowledge_bases_activate(path, parsed)
-            elif parsed.path == "/graph/build":
-                return self._r_post_graph_build(path, parsed)
-            elif parsed.path == "/graph/clear":
-                return self._r_post_graph_clear(path, parsed)
-            elif parsed.path == "/graph/import":
-                return self._r_post_graph_import(path, parsed)
-            elif parsed.path == "/rebuild":
-                return self._r_post_rebuild(path, parsed)
-            elif parsed.path == "/settings":
-                return self._r_post_settings(path, parsed)
-            elif parsed.path.startswith("/summaries/document/") and parsed.path.endswith("/generate"):
-                return self._r_post_summaries_document_generate(path, parsed)
-            elif parsed.path == "/summaries/kb/generate":
-                return self._r_post_summaries_kb_generate(path, parsed)
-            elif parsed.path == "/graph/build":
-                return self._r_post_graph_build_2(path, parsed)
-            elif parsed.path == "/graph/import":
-                return self._r_post_graph_import_2(path, parsed)
-            elif parsed.path == "/ops/sync":
-                return self._r_post_ops_sync(path, parsed)
-            elif parsed.path == "/ops/duplicates/remove":
-                return self._r_post_ops_duplicates_remove(path, parsed)
-            elif parsed.path == "/ops/draft":
-                return self._r_post_ops_draft(path, parsed)
-            elif parsed.path.startswith("/integrations/"):
-                # 集成配置是平台级能力（密钥、回调地址），只给管理员
-                return self._r_post_integrations_prefix(path, parsed)
-            elif parsed.path.startswith("/versions/") and parsed.path.endswith("/restore"):
-                return self._r_post_versions_restore(path, parsed)
-            elif parsed.path.startswith("/versions/") and parsed.path.endswith("/delete"):
-                return self._r_post_versions_delete(path, parsed)
-            elif parsed.path == "/permissions/visibility":
-                return self._r_post_permissions_visibility(path, parsed)
-            elif parsed.path == "/permissions/members":
-                return self._r_post_permissions_members(path, parsed)
-            elif parsed.path == "/eval/run":
-                return self._r_post_eval_run(path, parsed)
-            elif parsed.path == "/agent":
-                return self._r_post_agent(path, parsed)
-            elif parsed.path in ("/skills/run", "/skills"):
-                return self._r_post_skills_run_skills(path, parsed)
-            elif parsed.path == "/models/save":
-                return self._r_post_models_save(path, parsed)
-            elif parsed.path == "/models/delete":
-                return self._r_post_models_delete(path, parsed)
-            elif parsed.path == "/models/activate":
-                return self._r_post_models_activate(path, parsed)
-            elif parsed.path == "/models/route":
-                return self._r_post_models_route(path, parsed)
-            elif parsed.path == "/models/check":
-                return self._r_post_models_check(path, parsed)
-            elif parsed.path == "/usage/quota":
-                return self._r_post_usage_quota(path, parsed)
-            elif parsed.path == "/rbac/role":
-                return self._r_post_rbac_role(path, parsed)
-            elif parsed.path == "/rbac/reset":
-                return self._r_post_rbac_reset(path, parsed)
-            elif parsed.path == "/hallucination/check":
-                return self._r_post_hallucination_check(path, parsed)
-            elif parsed.path == "/circuit/reset":
-                return self._r_post_circuit_reset(path, parsed)
-            elif parsed.path == "/backups":
-                return self._r_post_backups(path, parsed)
-            elif parsed.path == "/backups/prune":
-                return self._r_post_backups_prune(path, parsed)
-            elif parsed.path.startswith("/backups/") and parsed.path.endswith("/restore"):
-                return self._r_post_backups_restore(path, parsed)
-            elif parsed.path == "/migrations/up":
-                return self._r_post_migrations_up(path, parsed)
-            elif parsed.path == "/migrations/down":
-                return self._r_post_migrations_down(path, parsed)
-            elif parsed.path == "/index/export":
-                return self._r_post_index_export(path, parsed)
-            elif parsed.path == "/index/import":
-                return self._r_post_index_import(path, parsed)
-            elif parsed.path.startswith("/api_keys/") and parsed.path.endswith("/rotate"):
-                return self._r_post_api_keys_rotate(path, parsed)
-            elif parsed.path == "/api_usage/prune":
-                return self._r_post_api_usage_prune(path, parsed)
-            elif parsed.path == "/memories":
-                return self._r_post_memories(path, parsed)
-            elif parsed.path == "/workflows/run":
-                return self._r_post_workflows_run(path, parsed)
-            elif parsed.path == "/memories/extract":
-                return self._r_post_memories_extract(path, parsed)
-            elif parsed.path in ("/auth/login", "/login"):
-                return self._r_post_auth_login_login(path, parsed)
-            elif parsed.path in ("/auth/logout", "/logout"):
-                return self._r_post_auth_logout_logout(path, parsed)
-            elif parsed.path == "/api_keys":
-                return self._r_post_api_keys(path, parsed)
-            elif parsed.path == "/users":
-                return self._r_post_users(path, parsed)
-            elif parsed.path.startswith("/jobs/") and parsed.path.endswith("/cancel"):
-                return self._r_post_jobs_cancel(path, parsed)
-            elif parsed.path == "/decisions/team":
-                return self._r_post_decisions_team(path, parsed)
-            elif parsed.path == "/decisions/plan":
-                return self._r_post_decisions_plan(path, parsed)
-            elif parsed.path in ("/decisions/analyze", "/decisions/crosskb"):
-                return self._r_post_decisions_analyze_decisions_crosskb(path, parsed)
-            elif parsed.path == "/decisions/tickets":
-                return self._r_post_decisions_tickets(path, parsed)
-            elif (
-                parsed.path.startswith("/decisions/tickets/")
-                and parsed.path.endswith("/decide")
-            ):
-                return self._r_post_decisions_tickets_decide(path, parsed)
-            elif parsed.path.startswith("/ecosystem/"):
-                return self._r_post_ecosystem_prefix(path, parsed)
-            elif parsed.path.startswith("/frontier/"):
-                return self._r_post_frontier_prefix(path, parsed)
-            else:
+            handler = match_route("POST", path)
+            if handler is None:
                 self._send(404, {"error": f"未知路径 {parsed.path}"})
+                return
+            return getattr(self, handler)(path, parsed)
         except PermissionError as exc:
             self._send(403, {"error": str(exc)})
         except auth.AuthError as exc:
@@ -706,34 +422,11 @@ class HandlerBase(BaseHTTPRequestHandler):
             return
         try:
             self._select_kb()
-            if path.startswith("/documents/"):
-                return self._r_delete_documents_prefix(path, parsed)
-            elif path.startswith("/knowledge_bases/"):
-                return self._r_delete_knowledge_bases_prefix(path, parsed)
-            elif path.startswith("/api_keys/"):
-                return self._r_delete_api_keys_prefix(path, parsed)
-            elif path.startswith("/users/"):
-                return self._r_delete_users_prefix(path, parsed)
-            elif path.startswith("/versions/"):
-                return self._r_delete_versions_prefix(path, parsed)
-            elif path.startswith("/summaries/"):
-                return self._r_delete_summaries_prefix(path, parsed)
-            elif path == "/graph":
-                return self._r_delete_graph(path, parsed)
-            elif path.startswith("/memories/"):
-                return self._r_delete_memories_prefix(path, parsed)
-            elif path.startswith("/chats/"):
-                return self._r_delete_chats_prefix(path, parsed)
-            elif path.startswith("/permissions/members/"):
-                return self._r_delete_permissions_members_prefix(path, parsed)
-            elif path.startswith("/decisions/runs/"):
-                return self._r_delete_decisions_runs_prefix(path, parsed)
-            elif path.startswith("/frontier/runs/"):
-                return self._r_delete_frontier_runs_prefix(path, parsed)
-            elif path == "/profile/avatar":
-                return self._r_delete_profile_avatar(path, parsed)
-            else:
+            handler = match_route("DELETE", path)
+            if handler is None:
                 self._send(404, {"error": f"未知路径 {path}"})
+                return
+            return getattr(self, handler)(path, parsed)
         except PermissionError as exc:
             self._send(403, {"error": str(exc)})
         except auth.AuthError as exc:

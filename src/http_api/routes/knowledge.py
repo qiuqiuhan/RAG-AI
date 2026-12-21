@@ -674,35 +674,6 @@ class KnowledgeRoutes:
                   kb_id=self._current_kb())
         self._send(200, {"summary": item})
 
-    def _r_post_graph_build_2(self, path, parsed) -> None:
-        payload = json.loads(self._body() or b"{}")
-        ids = payload.get("document_ids")
-        if not isinstance(ids, list):
-            ids = None
-        # 默认纯本地；只有显式 allow_remote=true 才会考虑外部模型服务。
-        allow_remote = bool(payload.get("allow_remote"))
-        report = kgstore.build(document_ids=ids, allow_remote=allow_remote)
-        oplog.log("kg_build", target=self._current_kb(), user=self.user,
-                  kb_id=self._current_kb(),
-                  detail=f"allow_remote={allow_remote}")
-        self._send(200, {"report": report, "graph": kgstore.get_graph(self._current_kb())})
-
-    def _r_post_graph_import_2(self, path, parsed) -> None:
-        access.assert_write(self._current_kb(), user=self.user)
-        payload = json.loads(self._body() or b"{}")
-        entities = payload.get("entities")
-        relations = payload.get("relations") or []
-        report = kgstore.import_graph(
-            self._current_kb(),
-            entities if isinstance(entities, list) else [],
-            relations if isinstance(relations, list) else [],
-            replace=bool(payload.get("replace", True)),
-        )
-        oplog.log("kg_import", target=self._current_kb(), user=self.user,
-                  kb_id=self._current_kb(),
-                  detail=f"replace={report['replaced']} 实体 {report['entities']}")
-        self._send(200, {"report": report, "graph": kgstore.get_graph(self._current_kb())})
-
     def _r_post_ops_sync(self, path, parsed) -> None:
         kb_id = self._current_kb()
         access.assert_write(kb_id, user=self.user)

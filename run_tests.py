@@ -34,6 +34,7 @@ SUITES = [
     ("test_governance_guards", "治理红线（权限/并发/恢复）", False),
     ("test_storage_governance", "文档与向量存储治理", False),
     ("test_core_units", "关键模块单元测试", False),
+    ("test_routes", "HTTP 路由表", False),
     ("test_retrieval_protocol", "统一检索协议", False),
     ("test_model_adapter", "统一模型适配层", False),
     ("test_migration_backup", "数据库迁移与备份恢复", False),

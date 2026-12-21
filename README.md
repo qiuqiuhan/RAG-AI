@@ -820,7 +820,7 @@ HTTP 接口走 `api.DOMAIN`（`API_DOMAIN` 可覆盖），见 `deploy/Caddyfile`
 测试是自执行的独立脚本（自建 `check()` 计数、不依赖 pytest），统一入口 `run_tests.py` 用子进程逐个跑并汇总：
 
 ```bash
-python run_tests.py                 # 全部 26 套（含 HTTP / Golden Dataset / Playwright）
+python run_tests.py                 # 全部 28 套（含 HTTP / Golden Dataset / Playwright）
 python run_tests.py --quick         # 跳过慢套件（HTTP、Golden Dataset、UI）
 python run_tests.py test_documents  # 只跑某套（按文件名匹配）
 python run_tests.py --list          # 列出所有套件
@@ -1416,7 +1416,7 @@ OpenAI` 裸调，既不跟随档案切换，也没有遥测流水；`query_rewri
   `requirements-test.txt` 单独声明 CI 依赖，避免污染生产环境。
 
 CI 三层：`selfcheck` 多版本快检 → `regression` 全量（含 Chromium）→ 手动 `eval-gate`。
-加入后全量 26 套。
+加入后全量 28 套。
 
 ### 7.22 常驻侧栏导航
 
@@ -2204,9 +2204,10 @@ myrag_ai_starter/
 ├── run-api.bat                # Windows 双击启动（HTTP 接口）
 ├── check_config.py            # 配置自检（含存储/缓存/监控/评估状态）
 ├── eval.py                    # 评估命令行：init / bootstrap / run / runs / gate / show
-├── run_tests.py               # 统一测试入口：26 套自检汇总 + 退出码
+├── run_tests.py               # 统一测试入口：28 套自检汇总 + 退出码
 ├── requirements-test.txt      # CI 额外依赖（Playwright）
 ├── tests/_support.py          # 动态端口 / 浏览器探测等公共工具
+├── tests/test_routes.py       # 路由表自检：处理函数存在 / 无重复 / 顺序不遮蔽
 ├── tests/golden/              # Golden Dataset：固定语料 + 标注样本
 ├── worker.py                  # 独立任务 worker（docker compose 里的 worker 服务）
 ├── Dockerfile                 # 单镜像：界面 + 接口 + worker 共用
@@ -2319,6 +2320,7 @@ myrag_ai_starter/
 │           └── skills_tool.py # run_skill
 │   ├── http_api/              # HTTP 接口包（原 api.py 按路由拆分）
 │   │   ├── base.py            #   HandlerBase：鉴权 / 限流 / 统一响应 / GET·POST·DELETE 分发骨架
+│   │   ├── routing.py         #   路由表：方法 + 路径模式 → 处理函数（151 条，可迭代导出）
 │   │   ├── handler.py         #   Handler：各领域路由 Mixin 的组合
 │   │   ├── routes/            #   按业务域拆分：knowledge / chat / admin / integrations / decisions / ecosystem / frontier
 │   │   ├── payloads.py        #   响应载荷组装（settings / models / profile）
