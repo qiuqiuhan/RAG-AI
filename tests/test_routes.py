@@ -23,6 +23,7 @@ os.environ["AUTH_ENABLED"] = "false"
 os.environ["REDIS_URL"] = ""
 os.environ["DATABASE_URL"] = ""
 
+from src.http_api.base import _RATE_LIMIT_EXEMPT, is_client_gone  # noqa: E402
 from src.http_api.handler import Handler  # noqa: E402
 from src.http_api.openapi import build_spec  # noqa: E402
 from src.http_api.routing import ROUTES, iter_routes, match_route  # noqa: E402
@@ -94,9 +95,27 @@ def main() -> int:
     check("未知方法返回 None", match_route("PATCH", "/documents") is None)
 
     check_openapi(routes)
+    check_disconnect_and_ratelimit()
 
     print(f"\n通过 {passed} 项，失败 {failed} 项")
     return None if failed == 0 else 1
+
+
+def check_disconnect_and_ratelimit() -> None:
+    """连接被客户端掐断不算服务端故障；轻量只读接口不吃限流桶。"""
+    check("断连判定：ConnectionAbortedError", is_client_gone(ConnectionAbortedError(10053, "aborted")))
+    check("断连判定：ConnectionResetError / BrokenPipeError",
+          is_client_gone(ConnectionResetError(10054, "reset")) and is_client_gone(BrokenPipeError()))
+    check("断连判定：Winsock 10053/10054 错误码",
+          is_client_gone(OSError(10053, "aborted")) or is_client_gone(OSError(10054, "reset")))
+    check("断连判定：业务异常不误判",
+          not is_client_gone(ValueError("bad")) and not is_client_gone(KeyError("x"))
+          and not is_client_gone(None))
+    check("限流豁免：健康检查 / 个人资料 / 索引指纹 / OpenAPI 在列",
+          {"/health", "/profile", "/index/fingerprint", "/openapi.json"} <= _RATE_LIMIT_EXEMPT)
+    check("限流豁免：/me 与耗资源接口仍在限流内",
+          "/me" not in _RATE_LIMIT_EXEMPT and "/query" not in _RATE_LIMIT_EXEMPT
+          and "/upload" not in _RATE_LIMIT_EXEMPT)
 
 
 def check_openapi(routes) -> None:

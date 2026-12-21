@@ -8,6 +8,7 @@ import email
 import json
 import os
 import socket
+import sys
 import time
 import uuid
 from email import policy
@@ -83,6 +84,7 @@ _web_log = get_logger("web")
 MAX_BODY = int(MAX_UPLOAD_MB * 1024 * 1024) + 1024 * 1024
 
 _SETTINGS_RETRIEVAL_KEY = "retrieval_settings"
+from .base import is_client_gone
 from .handler import Handler
 
 
@@ -90,6 +92,12 @@ class LoggedHTTPServer(ThreadingHTTPServer):
     """异常统一写到 error.log 的服务：默认只会 print 到 stderr，重启就没了。"""
 
     def handle_error(self, request, client_address) -> None:
+        exc = sys.exc_info()[1]
+        if is_client_gone(exc) or isinstance(exc, TimeoutError):
+            # 客户端关页 / 刷新 / 建连后不发请求就断开：不是服务端故障，
+            # 只记一条 debug，避免 error.log 被 WinError 10053/10054 刷屏。
+            _log.debug("客户端提前断开 client=%s (%r)", client_address, exc)
+            return
         _log.error("请求处理异常 client=%s", client_address, exc_info=True)
 
 
