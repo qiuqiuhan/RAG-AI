@@ -242,10 +242,13 @@ def main() -> int:
                     )
                     check("主区视图有进入动画",
                           "am-enter-up" in view_motion["n"], view_motion["n"])
-                    check("主区视图叠了模糊桥",
-                          "am-blur-bridge" in view_motion["n"], view_motion["n"])
-                    check("主区视图切换 280ms 收敛",
-                          view_motion["d"].replace(" ", "").startswith("0.28s"),
+                    # v4 起主区视图主动去掉了模糊桥（大面积 filter 每帧重光栅化，实测掉到 22ms+
+                    # 帧间隔），改为单条 220ms 轻上浮；这里断言「只有一条动画、不带模糊桥」
+                    check("主区视图只跑一条进入动画（不叠模糊桥）",
+                          "am-blur-bridge" not in view_motion["n"]
+                          and "," not in view_motion["n"], view_motion["n"])
+                    check("主区视图切换 220ms 收敛",
+                          view_motion["d"].replace(" ", "").startswith("0.22s"),
                           view_motion["d"])
                     check("主区视图用强调型曲线",
                           view_motion["t"].replace(" ", "").startswith("cubic-bezier(0.2,0,0,1)"),

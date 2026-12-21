@@ -129,7 +129,7 @@
    在内容密、面积大的页面上会把帧间隔拉到 22ms 以上，还出现 100ms 级的
    长帧 —— 手感不是「顺」，是「黏」。原因是大面积 filter 动画每一帧都要
    重新光栅化整块内容，同时两条 animation 叠在同一元素上，合成开销翻倍。
-   现在只留一条：6px 轻上浮 + 200ms 强调曲线。位移小到像内容自己落到
+   现在只留一条：8px 轻上浮（--am-shift-y）+ 220ms 强调曲线（--am-dur-switch）。位移小到像内容自己落到
    位置上，不再是「整页弹一下」。 */
 div[class*="st-key-workspace_view_"] {
     animation: am-enter-up var(--am-dur-switch) var(--am-ease-emphasis) backwards;

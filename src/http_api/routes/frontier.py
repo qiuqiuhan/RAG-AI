@@ -133,8 +133,6 @@ class FrontierRoutes:
 
     def _handle_frontier(self) -> None:
         """五项能力的写操作统一走这里，权限异常由 do_POST 统一映射。"""
-        import base64
-
         path = urlparse(self.path).path
         payload = json.loads(self._body() or b"{}")
         frontstore.require_enabled()
