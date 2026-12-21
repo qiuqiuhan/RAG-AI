@@ -1,0 +1,3885 @@
+
+<style>
+/* ============ 基础 ============ */
+[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"],
+#MainMenu, footer {display: none !important;}
+
+/* Apple 生态的「系统灰」底色 + 毛玻璃材质；所有颜色集中成 token，避免各改一处。 */
+:root {
+    --mx-blue: #0071E3;
+    --mx-blue-deep: #0058B8;
+    --mx-blue-soft: #E8F1FF;
+    --mx-label: #1D1D1F;
+    --mx-label-2: #5C6169;
+    --mx-label-3: #A1A1A6;
+    --mx-separator: rgba(60, 60, 67, .10);
+    --mx-fill: #F5F5F7;
+    --mx-fill-2: #FAFAFC;
+    --mx-material: rgba(250, 250, 252, .86);
+}
+/* 底色不再用「系统灰」铺满：整页偏白，只留一点点冷调，避免截图发灰 */
+html, body, .stApp, [data-testid="stAppViewContainer"] {
+    background: linear-gradient(180deg, #FCFCFD 0%, #F4F4F7 100%);
+}
+
+.stApp, .stApp button, .stApp input, .stApp textarea, .stApp p, .stApp li,
+.stApp label, .stApp h1, .stApp h2, .stApp h3 {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+}
+/* 点击时不要出现 Android 那种方形高亮；所有交互元素交给下面的补间/涟漪反馈 */
+.stApp button, .stApp [role="button"] {-webkit-tap-highlight-color: transparent;}
+
+[data-testid="stMainBlockContainer"], .block-container {
+    padding: 14px 14px 14px !important;
+    max-width: 100% !important;
+}
+
+/* 全站隐藏滚动条外观（含页面、对话列表、弹层、任何内部容器），滚轮照常可滚 */
+* {scrollbar-width: none !important; -ms-overflow-style: none !important;}
+*::-webkit-scrollbar {
+    width: 0 !important; height: 0 !important;
+    display: none !important; background: transparent !important;
+}
+*::-webkit-scrollbar-thumb, *::-webkit-scrollbar-track {background: transparent !important;}
+/* 弹层内容（检索与索引设置）常常高于可用高度，全局藏了滚动条就看不出「下面还有」。
+   这里只给弹层体放一条 6px 细条，卡片和栏内滚动仍保持无条观感。 */
+div[data-testid="stPopoverBody"] {
+    scrollbar-width: thin;
+    scrollbar-color: #D6DAE1 transparent;
+}
+div[data-testid="stPopoverBody"]::-webkit-scrollbar {
+    width: 6px !important; height: 6px !important; display: block !important;
+}
+div[data-testid="stPopoverBody"]::-webkit-scrollbar-thumb {
+    background: #D6DAE1 !important; border-radius: 3px;
+}
+div[data-testid="stPopoverBody"]::-webkit-scrollbar-thumb:hover {background: #C2C8D2 !important;}
+/* 弹层里 32px 的分割线上下留白太奢侈，两条就吃掉 130px，换成 14px 才放得下按钮 */
+div[data-testid="stPopoverBody"] hr {margin: 14px 0 !important;}
+/* 窗口够高时页面本身就不产生纵向滚动，避免右边多出一条整页滚动条；
+   窗口很矮时仍允许整页滚动，免得输入框被裁掉 */
+@media (min-height: 620px) {
+    html, body, .stApp, [data-testid="stAppViewContainer"],
+    main[data-testid="stMain"] {overflow: hidden !important;}
+    /* 三栏各自独立滚动：左栏固定、中栏与右栏内滚，滚轮互不牵连 */
+    div[data-testid="stColumn"]:has(.st-key-nav_col),
+    div[data-testid="stColumn"]:has(.st-key-lib_col),
+    div[data-testid="stColumn"]:has(.st-key-chat_col) {
+        max-height: calc(100vh - 30px);
+        overflow: hidden !important;
+    }
+}
+
+/* Streamlit 默认把 Markdown 包在一个 flex 容器里，单行文本会被算成 5~6px 高，
+   导致气泡被压扁、相邻元素重叠。改成普通块级流式布局即可按内容撑开。 */
+div[data-testid="stMarkdown"] > div {display: block !important; height: auto !important;}
+
+/* 整个应用是一张浮起来的白色卡片 */
+div.st-key-shell {
+    background: #FFFFFF;
+    border: 1px solid rgba(0, 0, 0, .05);
+    border-radius: 22px;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .9) inset,
+                0 18px 54px rgba(15, 23, 42, .09);
+    padding: 0;
+    gap: 0;
+    min-height: calc(100vh - 30px);
+    overflow: hidden;
+}
+div.st-key-shell > div[data-testid="stHorizontalBlock"] {
+    gap: 0 !important;
+    align-items: stretch;
+    min-height: calc(100vh - 30px);
+}
+/* 三栏都撑满整张卡片的高度，否则左右两栏会出现半截灰底 */
+div[data-testid="stColumn"]:has(.st-key-nav_col),
+div[data-testid="stColumn"]:has(.st-key-lib_col),
+div[data-testid="stColumn"]:has(.st-key-chat_col) {
+    min-height: calc(100vh - 30px);
+}
+div[data-testid="stColumn"]:has(.st-key-nav_col) > div,
+div[data-testid="stColumn"]:has(.st-key-chat_col) > div {height: 100%;}
+
+/* 右栏撑满后，消息列表用 flex 吃掉剩余高度。
+   不能写死 calc(100vh - Npx)：技能栏、文档选择器会让上方多出 1~3 行，
+   常数一定会在某个分辨率下算错（1360×842 就溢出过 18px）。 */
+div[data-testid="stColumn"]:has(.st-key-chat_col) div[data-testid="stLayoutWrapper"]:has(> div.st-key-chat_col) {
+    flex: 1 1 auto !important;
+    min-height: 0;
+    overflow: hidden;
+}
+/* 右栏高度链：列 → 中间块 → chat_col 必须逐层可压缩（min-height:0），
+   否则对话区内容会把整条链撑高，chat_area 拿不到受限高度就永远不产生内滚 */
+div[data-testid="stColumn"]:has(.st-key-chat_col) > div {
+    height: 100%; min-height: 0; overflow: hidden;
+}
+div.st-key-chat_col {height: 100% !important; min-height: 0 !important;}
+
+/* ============ 左栏：导航 ============ */
+div[data-testid="stColumn"]:has(.st-key-nav_col) {
+    /* 侧栏改纯白，与内容区只差一条发丝线：灰底叠灰卡是「整页发灰」的主因 */
+    background: #FFFFFF;
+    border-right: 1px solid rgba(60, 60, 67, .075);
+    border-radius: 22px 0 0 22px;
+    padding: 14px 12px 12px;
+}
+div.st-key-nav_col {
+    gap: 1px; display: flex; flex-direction: column; height: 100%;
+    overflow: hidden;
+}
+/* 左栏分三段：顶部账号菜单、中部导航（空间不够时自己滚）、底部检索设置。
+   nav_col 本身永远固定不动。 */
+div.st-key-nav_col div.st-key-nav_mid {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    /* Streamlit 默认给每个元素之间 1rem 的 flex gap，菜单行会被撑到 45px，
+       13 个入口就溢出 300px。侧栏按 macOS 的行距走 0 gap + 30px 行高。 */
+    gap: 0 !important;
+}
+div.st-key-nav_col div.st-key-nav_mid div[data-testid="stVerticalBlock"] {gap: 0 !important;}
+/* nav_mid 外面还套着一层 stElementContainer：它是最外层 flex 项，
+   默认 min-height:auto 会按内容高度撑住不缩，内容一多就把底部设置顶出可视区。
+   这层必须一起放行（flex:1 + min-height:0），底部弹层才不会"消失"。 */
+div.st-key-nav_col > div:has(> div.st-key-nav_mid) {
+    flex: 1 1 auto; min-height: 0; overflow: hidden;
+    display: flex; flex-direction: column;
+}
+div[data-testid="stColumn"]:has(.st-key-nav_col) div[data-testid="stLayoutWrapper"]:has(> .st-key-nav_col) {height: 100%;}
+/* 让「检索与索引」像设计稿里的 Settings 一样贴在左下角 */
+div.st-key-nav_col > *:last-child {
+    margin-top: auto; padding-top: 10px;
+    flex: 0 0 auto;
+    border-top: 1px solid rgba(60, 60, 67, .07);
+}
+
+/* 顶部：头像 + 名称 + 下拉箭头（整行是 popover 触发器，点开可改头像与名称） */
+div.st-key-nav_col div.st-key-brand_menu {margin: 2px 0 4px;}
+div.st-key-nav_col div.st-key-brand_menu button[data-testid="stPopoverButton"] {
+    min-height: 46px !important;
+    padding: 7px 9px !important;
+    border: 1px solid rgba(60, 60, 67, .08) !important;
+    border-radius: 12px !important;
+    background: #FFFFFF !important;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .04) !important;
+    justify-content: flex-start !important;
+}
+div.st-key-nav_col div.st-key-brand_menu button[data-testid="stPopoverButton"]:hover {
+    background: #FAFAFB !important;
+    border-color: rgba(60, 60, 67, .12) !important;
+}
+div.st-key-nav_col div.st-key-brand_menu button[data-testid="stPopoverButton"] > div {
+    width: 100%; gap: 9px !important;
+}
+/* 行内结构：button > div(头像::before + 标签区 + 箭头)，标签区要撑开才靠左 */
+div.st-key-nav_col div.st-key-brand_menu button[data-testid="stPopoverButton"] > div > div:first-child {
+    flex: 1 1 auto !important; min-width: 0;
+    width: 100%; justify-content: flex-start !important;
+}
+div.st-key-nav_col div.st-key-brand_menu button[data-testid="stPopoverButton"] [data-testid="stMarkdownContainer"] {
+    flex: 1 1 auto !important; min-width: 0; width: 100%;
+}
+div.st-key-nav_col div.st-key-brand_menu button[data-testid="stPopoverButton"] p {
+    font-size: 13px !important; font-weight: 650 !important; color: #1D2025 !important;
+    width: 100%; justify-content: flex-start !important; text-align: left !important;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+div.st-key-nav_col div.st-key-brand_menu button[data-testid="stPopoverButton"] [data-testid="stIconMaterial"] {
+    font-size: 15px !important; color: #A3A9B3 !important;
+}
+/* 头像：有自定义图片时用图片，否则显示首字母（具体内容由运行时样式注入） */
+div.st-key-nav_col div.st-key-brand_menu button[data-testid="stPopoverButton"] > div::before {
+    flex: 0 0 30px; width: 30px; height: 30px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700; color: #FFFFFF; line-height: 1;
+    background-size: cover; background-position: center; background-repeat: no-repeat;
+    box-shadow: inset 0 0 0 1px rgba(15,23,42,.07);
+}
+/* 资料面板：popover 内容被挂到 body 末尾，只能靠「含上传控件」来唯一定位 */
+div[data-testid="stPopoverBody"]:has([data-testid="stFileUploader"]) {
+    min-width: 262px; padding: 14px 14px 10px;
+}
+div[data-testid="stPopoverBody"]:has([data-testid="stFileUploader"]) [data-testid="stFileUploaderDropzone"] {
+    min-height: 0 !important; padding: 10px !important; gap: 6px !important;
+    border: 1px dashed #DADEE5 !important; border-radius: 10px !important;
+    background: #FCFCFD !important;
+}
+div[data-testid="stPopoverBody"]:has([data-testid="stFileUploader"]) [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"]) {
+    padding: 4px 10px !important; min-height: 30px !important;
+    border-radius: 8px !important; border: 1px solid #E4E7EC !important;
+    background: #FFFFFF !important;
+}
+div[data-testid="stPopoverBody"]:has([data-testid="stFileUploader"]) [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"]) p {
+    display: none !important;
+}
+div[data-testid="stPopoverBody"]:has([data-testid="stFileUploader"]) [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"])::after {
+    content: "选择图片"; font-size: 11.5px; font-weight: 500; color: #3F444C;
+    white-space: nowrap;
+}
+div[data-testid="stPopoverBody"]:has([data-testid="stFileUploader"]) [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"]) [data-testid="stIconMaterial"] {
+    font-size: 15px !important; color: #6B7280 !important;
+}
+div[data-testid="stPopoverBody"]:has([data-testid="stFileUploader"]) [data-testid="stFileUploaderDropzone"] small {
+    font-size: 10px !important; color: #A3A9B3 !important;
+}
+
+.sec {
+    font-size: 10px; letter-spacing: .1em; color:#A9AFB9; font-weight: 600;
+    padding: 14px 8px 4px; line-height: 1.4;
+}
+/* 品牌行：✦ MyRAG AI + 折叠按钮 */
+.brand-logo {display:flex; align-items:center; gap:8px; padding: 2px 4px 10px;}
+.brand-mark {
+    width: 28px; height: 28px; border-radius: 9px; flex: 0 0 28px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: linear-gradient(140deg, #2F6FEB, #5B8DEF); color:#FFFFFF; font-size: 14px;
+    box-shadow: 0 2px 6px rgba(47, 111, 235, .26);
+}
+.brand-text {font-size: 14.5px; font-weight: 700; color:#14161A; letter-spacing: -.01em;}
+.nav-search-hint {
+    display:flex; align-items:center; justify-content:space-between;
+    font-size: 10.5px; color:#A9AFB9; padding: 6px 8px 2px;
+}
+.nav-search-hint .kbd {
+    font-size: 9.5px; color:#8D939D; background:#F0F1F4;
+    border-radius: 4px; padding: 1px 5px; border: 1px solid #E7E9ED;
+}
+/* 场景分组：只靠「弱化的小标签 + 留白」分层。
+   之前每块都画一条横线，四条线把 13 行菜单切成碎片，才是「乱」的根源。 */
+div[class*="st-key-nav_sec_"] {margin-top: 0;}
+div.st-key-nav_sec_knowledge,
+div.st-key-nav_sec_ai,
+div.st-key-nav_sec_connect {
+    border-top: 0;
+    padding-top: 0;
+}
+.nav-sec-title {
+    font-size: 10.5px; font-weight: 600; letter-spacing: .055em;
+    color: #8A9099; padding: 13px 10px 3px; line-height: 1.3;
+    text-transform: none;
+}
+.nav-sec-sub {
+    font-size: 10.5px; color: #9A9EA6; padding: 0 8px 8px; line-height: 1.35;
+}
+.nav-mini-title {
+    font-size: 10.5px; font-weight: 600; color: #8A9099;
+    padding: 10px 8px 3px; line-height: 1.3;
+}
+
+/* 侧栏里的弹层默认是「内容宽度」，会比导航行窄一截、整体右移。
+   统一拉满整栏，图标和文字才能与普通导航行对齐。 */
+div.st-key-nav_col [data-testid="stPopover"],
+div.st-key-nav_col div[data-testid="stElementContainer"]:has(button[data-testid="stPopoverButton"]),
+div.st-key-nav_col [data-testid="stPopover"] > div {
+    width: 100% !important;
+}
+
+/* 导航行：统一 32px 行高 + 1px 行距 + 9px 圆角。
+   行距为 0 时十几个入口会粘成一条灰带，视觉上分不清「一项」还是「两项」。 */
+[class*="st-key-nav_"] button, div.st-key-nav_col button[data-testid="stPopoverButton"] {
+    justify-content: flex-start !important;
+    min-height: 32px !important;
+    padding: 5px 9px !important;
+    margin: 0 0 1px !important;
+    border-radius: 9px !important;
+    border: 1px solid transparent !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: #383D45 !important;
+}
+[class*="st-key-nav_"] button p,
+div.st-key-nav_col button[data-testid="stPopoverButton"] p {
+    font-size: 13px !important; font-weight: 500 !important; color: #383D45 !important;
+    flex: 1 1 auto; width: 100%;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 6px; line-height: 1.3; letter-spacing: -.005em;
+}
+[class*="st-key-nav_"] button [data-testid="stMarkdownContainer"] {
+    flex: 1 1 auto !important; min-width: 0; width: 100%;
+}
+/* Streamlit 用 display:contents 的 span 包住标签，标签层要一起撑开才能把数量推到右边 */
+[class*="st-key-nav_"] button > div > span:has([data-testid="stMarkdownContainer"]),
+div.st-key-nav_col button[data-testid="stPopoverButton"] > div > span:has([data-testid="stMarkdownContainer"]) {
+    flex: 1 1 auto !important; min-width: 0; width: 100%;
+}
+/* 数量右对齐（具体数字由下方动态样式注入） */
+[class*="st-key-nav_"] button p::after {
+    font-size: 11px !important; font-weight: 500 !important; color: #A2A8B1 !important;
+    flex: 0 0 auto;
+}
+[class*="st-key-nav_"] button:hover {
+    background: #F4F6F9 !important; color: #101215 !important;
+}
+/* 选中项：极浅的蓝底（不是灰底）——灰块在白侧栏里既不够「选中」，
+   又是整栏发灰的来源；浅蓝只占一处彩度，图标同色，文字回到近黑。 */
+[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] {
+    background: #EDF3FE !important;
+    border-color: transparent !important;
+    box-shadow: inset 0 0 0 1px rgba(0, 113, 227, .07) !important;
+}
+[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] p {
+    color: #0E2A4F !important; font-weight: 620 !important;
+}
+[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] p::after {
+    color: #4A76B8 !important;
+}
+[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"]:hover {
+    background: #E6EEFC !important;
+}
+/* 图标：统一 17px、细线（wght 300、不填充），与参考图的线性图标同一种语气；
+   之前混着实心 house 与细线图标，粗细不一才是「图标乱」的观感来源。 */
+[class*="st-key-nav_"] button [data-testid="stIconMaterial"],
+div.st-key-nav_col button[data-testid="stPopoverButton"] [data-testid="stIconMaterial"] {
+    font-size: 18px !important; width: 18px; min-width: 18px;
+    margin: 0 !important; color: #5C626B !important;
+    font-variation-settings: 'FILL' 0, 'wght' 380, 'GRAD' 0, 'opsz' 20 !important;
+    transition: color .16s ease;
+}
+[class*="st-key-nav_"] button[data-testid="stBaseButton-primary"] [data-testid="stIconMaterial"] {
+    color: #1F6BE0 !important;
+    font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 20 !important;
+}
+[class*="st-key-nav_"] button > div,
+div.st-key-nav_col button[data-testid="stPopoverButton"] > div {
+    width: 100%; justify-content: flex-start !important; gap: 9px !important;
+}
+/* 弹层标签比普通导航行多套一层 div：不显式撑开的话，
+   「默认知识库 · 5 篇」会被算成内容宽度，后半截直接被裁掉 */
+div.st-key-nav_col button[data-testid="stPopoverButton"] > div > div > span:has([data-testid="stMarkdownContainer"]) {
+    flex: 1 1 auto !important; min-width: 0 !important;
+}
+/* 弹层触发器右侧的箭头：统一压小、调淡，别和主图标抢 */
+div.st-key-nav_col button[data-testid="stPopoverButton"] > div > div[aria-hidden="true"] {
+    color: #B4BAC3 !important; flex: 0 0 auto;
+}
+div.st-key-nav_col button[data-testid="stPopoverButton"] > div > div[aria-hidden="true"] svg {
+    width: 13px !important; height: 13px !important;
+}
+/* 弹层按钮内部的「图标 + 文字」行默认居中，改成左对齐才能和导航行齐平 */
+div.st-key-nav_col button[data-testid="stPopoverButton"] > div > div {
+    justify-content: flex-start !important;
+}
+
+/* 只读行：索引状态 / 分组 */
+.nav-row, .tree-head {
+    display:flex; align-items:center; gap:7px;
+    padding: 6px 8px; border-radius: 8px;
+    font-size: 12.5px; color:#4B5058; line-height: 1.3;
+}
+.nav-row .ic, .tree-head .ic {
+    flex: 0 0 16px; display:flex; align-items:center; justify-content:center; color:#8D939D;
+}
+.nav-row .ic .ic-img, .tree-head .ic .ic-img {display:block;}
+.nav-row .lbl, .tree-head .lbl {flex: 1 1 auto; min-width: 0;}
+.nav-row .val {
+    display:flex; align-items:center; gap:5px; flex: 0 0 auto;
+    font-size: 11px; color:#8B919B; white-space: nowrap;
+}
+.tree-head b {font-size: 11px; font-weight: 600; color:#A8AFB9; flex: 0 0 auto;}
+.dot {width: 5px; height: 5px; border-radius: 50%; background:#C6CBD3; display:inline-block; flex: 0 0 5px;}
+.dot.ok {background:#12A06B;}
+.dot.warn {background:#E09A2B;}
+
+/* 树形子项：左侧竖线 + 缩进（与设计稿的 Documentation / Components 一致） */
+[class*="st-key-navsub_"] {
+    position: relative; padding-left: 30px;
+}
+[class*="st-key-navsub_"]::before {
+    content: ""; position: absolute; left: 15px; top: -3px; bottom: -3px;
+    width: 1px; background: #E9EBEF;
+}
+[class*="st-key-navsub_"]::after {
+    content: ""; position: absolute; left: 15px; top: 50%; width: 8px; height: 1px;
+    background: #E9EBEF;
+}
+[class*="st-key-navsub_"] button {min-height: 29px !important; padding: 4px 8px !important;}
+[class*="st-key-navsub_"] button p {font-size: 12px !important;}
+/* 子项选中态跟随场景项：中性浅灰块，不再在缩进区叠一条蓝边 */
+[class*="st-key-navsub_"] button[data-testid="stBaseButton-primary"] {
+    background: #EDF3FE !important; border-color: transparent !important;
+    box-shadow: none !important;
+}
+[class*="st-key-navsub_"] button[data-testid="stBaseButton-primary"]:hover {
+    background: #E6EEFC !important;
+}
+[class*="st-key-navsub_"] button[data-testid="stBaseButton-primary"] p {
+    color: #0E2A4F !important; font-weight: 620 !important;
+}
+[class*="st-key-navsub_"] button[data-testid="stBaseButton-primary"] p::after {
+    color: #4A76B8 !important;
+}
+
+/* 星云概览：四个指标收进一张分组卡（HIG「用方框归置相关信息」），
+   列间用发丝线分隔，避免四个数字孤零零散在白底上。 */
+div.st-key-nebula_overview {
+    background: linear-gradient(180deg, #FCFCFD, #F7F8FA);
+    border: 1px solid #ECEEF2; border-radius: 14px;
+    padding: 10px 4px 6px;
+}
+div.st-key-nebula_overview [data-testid="stMetric"] {padding: 2px 16px;}
+div.st-key-nebula_overview [data-testid="stMetricValue"] {
+    font-size: 26px !important; font-weight: 600 !important; line-height: 1.25;
+    letter-spacing: -.6px; color: #1F2329;
+}
+div.st-key-nebula_overview [data-testid="stMetricLabel"] p {
+    font-size: 12px !important; font-weight: 500 !important;
+    color: #6B7280 !important; letter-spacing: .2px;
+}
+div.st-key-nebula_overview [data-testid="stColumn"] + [data-testid="stColumn"] {
+    border-left: 1px solid #EDEFF2;
+}
+
+/* 星云图谱操作区：HIG 按钮层级 Filled（主操作）→ Gray（更多操作/清空）。
+   点击高度做到 44px，动效只走 transform/opacity，减弱动画时全部关闭。 */
+div.st-key-nebula_actions button {
+    min-height: 44px !important; border-radius: 12px !important;
+    font-size: 13px !important;
+    transition: background-color 160ms var(--mx-ease-out),
+                border-color 160ms var(--mx-ease-out),
+                color 160ms var(--mx-ease-out),
+                transform 120ms var(--mx-ease-spring) !important;
+}
+div.st-key-nebula_actions button:active {transform: scale(.985) !important;}
+div.st-key-nebula_actions button[data-testid="stBaseButton-primary"] {
+    background: linear-gradient(180deg, #0A84FF, var(--mx-blue)) !important;
+    border-color: var(--mx-blue) !important;
+    box-shadow: 0 4px 12px rgba(0, 113, 227, .22) !important;
+}
+div.st-key-nebula_actions button[data-testid="stBaseButton-primary"]:hover {
+    background: linear-gradient(180deg, #0A84FF, #0062CC) !important;
+}
+div.st-key-nebula_actions button[data-testid="stBaseButton-primary"] p {
+    color: #FFFFFF !important; font-weight: 600 !important;
+}
+div.st-key-nebula_actions button[data-testid="stBaseButton-secondary"] {
+    background: #F5F6F8 !important; border-color: #E4E6EA !important;
+}
+div.st-key-nebula_actions button[data-testid="stBaseButton-secondary"]:hover {
+    background: #FFF1F0 !important; border-color: #FFD4D0 !important;
+}
+div.st-key-nebula_actions button[data-testid="stBaseButton-secondary"]:hover p {
+    color: #C9342B !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    div.st-key-nebula_actions button {transition: none !important;}
+}
+
+/* ===== 沉浸式星云：一行工具栏 + 按视口撑满的画布 ===== */
+/* 旧版画布固定 720px，上方又堆了指标卡/说明/搜索/清单，842px 的窗口里
+   只能露出半张图。这里把画布高度交给视口，打开即是整张星图。 */
+div.st-key-workspace_view_nebula {gap: 10px;}
+div.st-key-nebula_head {min-width: 0;}
+.nb-head {display:flex; flex-direction:column; gap:2px; padding:0 2px; min-width:0;}
+.nb-head .nb-title {
+    font-size:15px; font-weight:650; color:#1D2025; letter-spacing:-.02em; line-height:1.3;
+}
+.nb-head .nb-meta {
+    font-size:11.5px; color:#8B919B; line-height:1.3;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+div.st-key-nebula_canvas {line-height:0; margin:0;}
+/* components.html 会按传入的 height 给外层 stElementContainer 写死 flex-basis
+   （实测 700px），只改 iframe 高度会被这层容器裁掉——图的下沿被切掉一截。
+   容器改成 flex:0 0 auto，高度由 iframe 的 calc(100vh - …) 决定。 */
+div.st-key-nebula_canvas div[data-testid="stElementContainer"],
+div.st-key-nebula_canvas > div {
+    flex: 0 0 auto !important;
+    height: auto !important;
+    min-height: 420px;
+}
+div.st-key-nebula_canvas iframe {
+    display:block; width:100% !important; border:0;
+    height: calc(100vh - 120px) !important;
+    min-height: 420px;
+}
+/* 工具栏按钮保持 44px 点击区（HIG），画布高度相应让出 8px */
+div.st-key-nebula_head button {min-height:44px !important; border-radius:11px !important;}
+
+/* ===== 侧栏图标轨：收起后只留图标，不再残留文字/箭头/被截断的控件 ===== */
+div.st-key-nav_col:has(.brand-logo--rail) {gap: 0;}
+div.st-key-nav_col:has(.brand-logo--rail) .brand-logo--rail {
+    justify-content:center; padding: 2px 0 4px;
+}
+/* 轨道里所有按钮（含收起/展开）都居中，内部的 flex 容器也要一起放行 */
+div.st-key-nav_col:has(.brand-logo--rail) button > div,
+div.st-key-nav_col:has(.brand-logo--rail) button > div > div,
+div.st-key-nav_col:has(.brand-logo--rail) button[data-testid="stPopoverButton"] > div,
+div.st-key-nav_col:has(.brand-logo--rail) button[data-testid="stPopoverButton"] > div > div {
+    justify-content:center !important; gap:0 !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-nav_collapse_btn button {
+    min-height:24px !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-brand_menu button[data-testid="stPopoverButton"] {
+    min-height:38px !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) button p {display:none !important;}
+div.st-key-nav_col:has(.brand-logo--rail) [class*="st-key-nav_"] button,
+div.st-key-nav_col:has(.brand-logo--rail) button[data-testid="stPopoverButton"] {
+    justify-content:center !important;
+    min-height:32px !important; padding:0 !important; border-radius:9px !important;
+    margin-bottom:0 !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) button [data-testid="stIconMaterial"] {
+    margin:0 !important; font-size:17px !important;
+}
+/* 弹层按钮末尾的展开箭头在 32px 的轨道里没有意义，藏掉 */
+div.st-key-nav_col:has(.brand-logo--rail) button[data-testid="stPopoverButton"] > div > div[aria-hidden="true"] {
+    display:none !important;
+}
+/* 展开按钮做成一枚 26px 的小胶囊，居中放在品牌标记下面 */
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-nav_collapse_btn {
+    width:100% !important; display:flex; justify-content:center;
+}
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-nav_collapse_btn button {
+    width:26px !important; min-width:26px !important; height:22px !important;
+    min-height:22px !important; margin:2px auto 6px !important;
+    background:#EDEEF2 !important; border-radius:7px !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-nav_collapse_btn button:hover {
+    background:#E2E4E9 !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-nav_collapse_btn button [data-testid="stIconMaterial"] {
+    font-size:15px !important; color:#7D828B !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) div[class*="st-key-nav_sec_"] {
+    margin-top: 2px; padding-top: 0; border-top: 0;
+}
+div.st-key-nav_col:has(.brand-logo--rail) .nav-rail-sep {
+    height:1px; margin:7px 9px; background:rgba(60, 60, 67, .075);
+}
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-brand_menu button[data-testid="stPopoverButton"] {
+    justify-content:center !important; padding: 3px 0 !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-brand_menu button[data-testid="stPopoverButton"] > div {
+    justify-content:center !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-brand_menu button[data-testid="stPopoverButton"] [data-testid="stIconMaterial"] {
+    display:none !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-brand_menu button[data-testid="stPopoverButton"] > div::before {
+    flex:0 0 30px; width:30px; height:30px; border-radius:50%;
+}
+/* 轨道里按钮被标签层撑满整栏，图标贴左、选中底块右侧空一大截。
+   这里把文字层彻底移出布局，行做成 34px 的方胶囊并水平居中。 */
+/* 只藏标签本身：图标和标签在同一个 span 里，选择器往上多走一层会把图标一起藏掉。 */
+div.st-key-nav_col:has(.brand-logo--rail) button [data-testid="stMarkdownContainer"],
+div.st-key-nav_col:has(.brand-logo--rail) button > div > span > span[style*="display: contents"] {
+    display: none !important;
+}
+div.st-key-nav_col:has(.brand-logo--rail) button {
+    width: 34px !important; min-width: 34px !important;
+    margin-left: auto !important; margin-right: auto !important;
+}
+/* 弹层按钮默认是 inline-flex，auto 外边距对行内级元素无效，头像会贴左。
+   改成块级 flex 后 margin: auto 才真正把它推到中线。 */
+div.st-key-nav_col:has(.brand-logo--rail) button[data-testid="stPopoverButton"] {
+    display: flex !important;
+}
+/* 头像那行是 popover，外层容器是 fit-content：只给按钮 auto 外边距还不够，
+   容器本身要拉满并居中，头像才会落到和其它图标同一条竖线上。 */
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-brand_menu,
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-brand_menu > div,
+div.st-key-nav_col:has(.brand-logo--rail) div.st-key-brand_menu [data-testid="stPopover"] {
+    width: 100% !important;
+    display: flex; flex-direction: column; align-items: center;
+}
+div.st-key-nav_col:has(.brand-logo--rail) .brand-logo--rail {
+    padding: 2px 0 4px;
+}
+
+/* 品牌行的图标按钮与图标轨：标签保留在 DOM 里给读屏，视觉上只露图标 */
+div.st-key-nav_search_btn button p,
+div.st-key-nav_collapse_btn button p {display:none !important;}
+
+/* 品牌行右侧的两个 30px 图标按钮：搜索 / 收起 */
+div.st-key-nav_search_btn button,
+div.st-key-nav_collapse_btn button {
+    min-height:30px !important; height:30px !important; padding:0 !important;
+    border-radius:8px !important; border:1px solid transparent !important;
+    background:transparent !important; box-shadow:none !important;
+}
+div.st-key-nav_search_btn button:hover,
+div.st-key-nav_collapse_btn button:hover {background:#E9EBEF !important;}
+div.st-key-nav_search_btn button [data-testid="stIconMaterial"],
+div.st-key-nav_collapse_btn button [data-testid="stIconMaterial"] {
+    font-size:16px !important; color:#8D939D !important; margin:0 !important;
+}
+
+/* 知识库切换器：压扁原生 selectbox，避免在窄栏里占三行 */
+div[class*="st-key-kb_pick"] [data-baseweb="select"] > div {
+    min-height: 32px !important; padding: 0 8px !important;
+    border-radius: 8px !important; border-color: #E4E6EA !important;
+    background: #FFFFFF !important;
+}
+div[class*="st-key-kb_pick"] [data-baseweb="select"] div[role="button"],
+div[class*="st-key-kb_pick"] [data-baseweb="select"] span {
+    font-size: 12px !important; color: #2A2E34 !important;
+}
+div[class*="st-key-kb_pick"] label {display: none !important;}
+div[class*="st-key-kb_pick"] {margin-bottom: 2px;}
+
+/* 标签行 */
+.tag {
+    display:flex; align-items:center; gap:7px; padding: 5px 8px;
+    font-size: 12px; color:#5C626B; line-height: 1.3;
+}
+.tag b {margin-left: auto; font-size: 11px; font-weight: 500; color:#A8AFB9;}
+
+/* 侧栏常显的索引健康度：一条 4px 的细条 + 一行读数，
+   代替原来弹层里那张带圆环的大卡 */
+.mini-health {
+    margin: 7px 8px 2px; padding: 8px 9px 7px;
+    border-radius: 9px; background:#F3F4F7;
+}
+.mini-health-bar {
+    height:4px; border-radius:2px; background:#E1E4EA; overflow:hidden;
+}
+.mini-health-bar span {
+    display:block; height:100%; border-radius:2px;
+    transition: width .3s cubic-bezier(.2,0,0,1), background-color .3s cubic-bezier(.2,0,0,1);
+}
+.mini-health-text {
+    display:flex; align-items:center; justify-content:space-between;
+    margin-top:6px; font-size:11.5px; color:#6E747E;
+}
+.mini-health-text b {font-size:11.5px; font-weight:600; color:#3C424B;}
+
+/* 左栏知识覆盖状态卡 */
+.cover-card {
+    display:flex; align-items:center; gap:9px; margin:12px 4px 6px;
+    padding:10px 9px; border:1px solid #EDEFF2; border-radius:11px; background:#FAFBFC;
+}
+.cover-ring {
+    width:38px; height:38px; flex:0 0 38px; border-radius:50%;
+    background: conic-gradient(#2F6FEB calc(var(--pct) * 1%), #E6E9EF 0);
+    display:flex; align-items:center; justify-content:center; position:relative;
+}
+.cover-ring::before {content:""; position:absolute; inset:4px; border-radius:50%; background:#FAFBFC;}
+.cover-ring span {position:relative; font-size:10px; font-weight:700; color:#2F6FEB;}
+.cover-body {display:flex; flex-direction:column; gap:2px; min-width:0;}
+.cover-body b {font-size:11.5px; color:#1D2025; font-weight:650;}
+.cover-body span {font-size:10px; color:#98A0AC;}
+.cover-todos {padding: 0 6px;}
+.cover-todo {
+    display:flex; align-items:center; gap:6px; padding:4px 2px;
+    font-size:10.5px; color:#667085; line-height:1.35;
+}
+
+.fp {font-size: 10px; color:#B3B8C1; padding: 6px 4px 0; word-break: break-all;}
+
+/* ============ 中栏：知识库 ============ */
+div[data-testid="stColumn"]:has(.st-key-lib_col) {padding: 18px 18px 14px;}
+div[data-testid="stColumn"]:has(.st-key-lib_col) div[data-testid="stLayoutWrapper"]:has(> .st-key-lib_col) {height: 100%;}
+div.st-key-lib_col {gap: 6px; height: 100%; overflow-y: auto; overscroll-behavior: contain;}
+
+.lib-title {font-size: 14.5px; font-weight: 650; color:#1D2025; margin: 0 0 2px;}
+
+/* ===== 中间主区：指标卡 / 文件 Tab / 批量条（设计稿布局） ===== */
+div.st-key-lib_col .stat-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px;
+    margin: 10px 0 12px;
+}
+/* 指标卡：一行「小图标 + 标签」、一行大数字、一行注释。
+   旧版底部那四条 4px 的进度条对「总大小」毫无意义，四条粗细不一的
+   横线反而让人以为是下划线；覆盖情况已经写在副标题里，横条整组删掉。 */
+.stat-card {
+    position: relative;
+    background: #FFFFFF;
+    border: 1px solid #E9EBF0; border-radius: 13px;
+    padding: 11px 12px 12px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .035);
+    transition: border-color .2s var(--ws-ease), box-shadow .2s var(--ws-ease),
+                transform .2s var(--ws-ease);
+}
+.stat-card:hover {
+    border-color: #DDE3EC;
+    box-shadow: 0 2px 4px rgba(16, 24, 40, .04), 0 10px 22px -14px rgba(16, 24, 40, .20);
+    transform: translateY(-1px);
+}
+
+/* ===== 统计页：近 7 天用量（spark 柱 + 四行指标） =====
+   与 web/ 前端 StatsView 保持同一套视觉：柱子按 token 量归一化到 46px，
+   没有数据的那天留 3px 基线，日期在柱下方 10px。 */
+.k7-card {
+    background: #FFFFFF;
+    border: 1px solid #E9EBF0; border-radius: 13px;
+    padding: 14px 16px 10px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .035);
+}
+.k7-title {
+    font-size: 13px; font-weight: 600; color: #1D2129;
+    letter-spacing: .005em; margin-bottom: 14px;
+}
+.k7-spark {
+    display: flex; align-items: flex-end; justify-content: space-between;
+    gap: 10px; height: 66px; padding: 0 2px; margin-bottom: 10px;
+}
+.k7-col {
+    flex: 1 1 0; min-width: 0; max-width: 96px;
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: flex-end; gap: 5px;
+}
+.k7-bar {
+    width: 100%; border-radius: 4px 4px 2px 2px;
+    background: linear-gradient(180deg, #6AA6F5 0%, #0A66D6 100%);
+    transition: height .28s cubic-bezier(.2, 0, 0, 1);
+}
+.k7-col span { font-size: 10px; color: #8A9099; }
+.k7-empty {
+    font-size: 12px; color: #8A9099; padding-bottom: 22px;
+}
+.k7-rows { margin-top: 4px; }
+.k7-row {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 34px; font-size: 12.5px; color: #5C626B;
+    border-top: 0.5px solid #EDEFF3;
+}
+.k7-row b { font-size: 12.5px; font-weight: 600; color: #1D2129; }
+
+/* ===== 统计页下半：内容构成（类型分布 / 图谱 / 大文档 / 最近入库） ===== */
+.sp-card {
+    background: #FFFFFF;
+    border: 1px solid #E9EBF0; border-radius: 13px;
+    padding: 13px 15px 10px;
+    /* 左右两列各自堆两张卡，内容行数不一样会错位；
+       统一一个最小高度，让「类型分布 / 图谱」「大文档 / 最近入库」各自齐平 */
+    min-height: 220px; box-sizing: border-box;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .035);
+}
+.sp-title {
+    font-size: 13px; font-weight: 600; color: #1D2129;
+    letter-spacing: .005em; margin-bottom: 9px;
+}
+.sp-bar {
+    display: flex; align-items: center; gap: 9px;
+    height: 28px; font-size: 12.5px; color: #5C626B;
+}
+.sp-bar-name { flex: 0 0 40px; }
+.sp-bar-track {
+    flex: 1 1 auto; height: 6px; border-radius: 3px;
+    background: #EEF1F5; overflow: hidden;
+}
+.sp-bar-track i {
+    display: block; height: 100%; border-radius: 3px;
+    background: linear-gradient(90deg, #6AA6F5 0%, #0A66D6 100%);
+    transition: width .3s cubic-bezier(.2, 0, 0, 1);
+}
+.sp-bar b {
+    flex: 0 0 26px; text-align: right;
+    font-size: 12.5px; font-weight: 600; color: #1D2129;
+}
+.sp-grid {
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 8px; margin-bottom: 10px;
+}
+.sp-kv {
+    border: 1px solid #EFF1F5; border-radius: 10px;
+    padding: 8px 10px 9px;
+}
+.sp-kv span { font-size: 11px; color: #8A9099; }
+.sp-kv b {
+    display: block; margin-top: 3px;
+    font-size: 16px; font-weight: 600; color: #1D2129;
+}
+.sp-row {
+    display: flex; align-items: center; gap: 10px;
+    height: 30px; font-size: 12.5px;
+    border-top: 0.5px solid #EDEFF3;
+}
+.sp-title + .sp-row { border-top: 0; }
+.sp-row-name {
+    flex: 1 1 auto; min-width: 0; color: #3C424B;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sp-row-meta { flex: 0 0 auto; font-size: 11.5px; color: #8A9099; }
+.sp-empty { font-size: 12px; color: #8A9099; padding: 6px 0 10px; }
+.stat-label {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 11px; color:#6A7079; font-weight: 500; white-space: nowrap;
+    letter-spacing: .005em;
+}
+.stat-ic {
+    width: 20px; height: 20px; border-radius: 6px; flex: 0 0 20px;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+/* st.html 会把内联的 svg 标签过滤掉（之前四张卡的图标因此全是空方块）。
+   改用 Streamlit 已经加载好的 Material Symbols 圆体，按连字渲染。 */
+.stat-ic .ms {
+    font-family: "Material Symbols Rounded";
+    font-weight: 400; font-size: 13px; line-height: 1;
+    font-feature-settings: "liga";
+    font-variation-settings: 'FILL' 0, 'wght' 480, 'GRAD' 0, 'opsz' 20;
+}
+.stat-ic.sheet {background:#EDF2FE; color:#2F6FEB;}
+.stat-ic.ok {background:#E8F8F0; color:#0E9F6E;}
+.stat-ic.warn {background:#FFF5E6; color:#D97706;}
+.stat-ic.size {background:#F2F0FC; color:#6E56CF;}
+/* 用容器宽度单位而不是视口宽度：中栏被助手挤到 447px 时，
+   "164.1 KB" 需要跟着这一栏缩，而不是跟着 1440px 的窗口缩。
+   数字与单位分开排：数字吃满视觉重量，单位降两档，窄卡里才不挤。 */
+.stat-val {
+    font-size: clamp(17px, 4.4cqw, 23px); font-weight: 660; letter-spacing: -.03em;
+    font-variant-numeric: tabular-nums; color:#15171B; line-height: 1.18;
+    margin-top: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.stat-unit {
+    font-size: .52em; font-weight: 560; letter-spacing: 0;
+    margin-left: 2px; color:#6A7079;
+}
+.stat-sub {font-size: 10.5px; color:#7E848E; margin-top: 4px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;}
+
+.file-tabs {
+    display: flex; gap: 18px; align-items: center;
+    border-bottom: 1px solid #EDEFF2; margin: 14px 0 10px;
+}
+.file-tab {
+    background: none !important; border: none !important; border-bottom: 2px solid transparent !important;
+    box-shadow: none !important; padding: 7px 1px 9px !important; cursor: pointer;
+    font-size: 12.5px; color:#8D939D; font-weight: 500;
+}
+.file-tab b {
+    display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 9px;
+    background: #F0F1F4; color:#8D939D; font-size: 10.5px; font-weight: 600;
+}
+.file-tab.active {color:#1D2025 !important; font-weight: 650; border-bottom-color:#2F6FEB !important;}
+.file-tab.active b {background:#E8F0FE; color:#2F6FEB;}
+div.st-key-lib_col [data-testid="stSelectbox"]:has(> label) {margin-top: -2px;}
+
+.bulk-bar {
+    margin-top: 10px; padding: 8px 14px; border-radius: 9px;
+    background: #E8F0FE; color:#2F6FEB; font-size: 12px; font-weight: 550;
+}
+/* 上传区：用自定义文案替代 Streamlit 原生的「点击上传 / 支持格式」两行 */
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] [data-testid="stMarkdownContainer"] p {display: none !important;}
+.upload-hint {
+    margin: 0 0 -4px; font-size: 12.5px; font-weight: 600; color:#4B5058; text-align: center;
+}
+.upload-hint-sub {font-size: 10.5px; font-weight: 400; color:#A9AFB9; margin-top: 3px;}
+/* 上传区原生 min-height 146px，一个空盒子占了整屏近六分之一；
+   改成横向条带（图标 + 两行文案），高度降到 80px 上下，列表就能整屏放下。 */
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] {
+    flex-direction: row !important;
+    align-items: center !important; justify-content: center !important;
+    min-height: 80px !important;
+    padding: 12px 16px !important; gap: 12px !important;
+    border-radius: 14px !important;
+    border: 1px dashed #DCE0E7 !important;
+    background: #FCFDFF !important;
+    transition: border-color .18s var(--ws-ease), background-color .18s var(--ws-ease) !important;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"]:hover {
+    border-color: #BBD5FB !important; background: #F9FBFF !important;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button {
+    min-height: 40px !important; height: 40px !important;
+    padding: 0 !important;
+    background: transparent !important; border: 0 !important; box-shadow: none !important;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] [data-testid="stIconMaterial"] {
+    font-size: 22px !important; color: #8FA3BF !important;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzoneInstructions"] {
+    align-items: flex-start !important; text-align: left !important;
+}
+.pager {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 8px; padding-top: 8px;
+    /* 分页条被推到面板底沿后，需要一条极淡的分隔线，才像「列表页脚」而不是悬空 */
+    border-top: 1px solid #F1F2F5;
+    font-size: 11.5px; color:#6E7480;
+}
+/* 只有 5 份文档时，分页条悬在面板中间，下面空出一整片白到窗口底。
+   中栏改成纵向 flex，把分页条推到面板底沿：空白落回「列表区」，版面收口才齐。
+   只在最后一项确实是分页条时生效，空态提示不会被压到底部。 */
+div.st-key-lib_col {display: flex; flex-direction: column;}
+div.st-key-lib_col > div[data-testid="stElementContainer"]:last-child:has(.pager) {
+    margin-top: auto;
+}
+.pg-btns {display: inline-flex; align-items: center; gap: 5px;}
+.pg-btns i {
+    font-style: normal; min-width: 22px; height: 22px; padding: 0 5px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid #E6E8ED; border-radius: 6px; color:#8D939D; font-size: 12px;
+    background: #FFFFFF;
+    transition: background-color .16s var(--ws-ease), color .16s var(--ws-ease) !important;
+}
+.pg-btns .pg-now {background:var(--mx-blue-soft); color:var(--mx-blue); border-color:#D6E4FF; font-weight: 600;}
+/* Vega 柱状图：圆角顶 + 系统蓝，去掉默认直角方块的工程感 */
+div[data-testid="stArrowVegaLiteChart"] .vega-embed,
+div[data-testid="stArrowVegaLiteChart"] .vega-embed * {font-family: inherit !important;}
+div[data-testid="stArrowVegaLiteChart"] path.mark-rect {
+    rx: 4px; ry: 4px; fill: var(--mx-blue) !important;
+}
+div[data-testid="stArrowVegaLiteChart"] .role-axis-label text {fill: var(--mx-label-3) !important;}
+
+/* 常驻工作区视图：大标题 + 次级说明，层级更接近 Apple 的设置/系统应用 */
+div.st-key-lib_col .panel-title {
+    font-size: 21px; font-weight: 680; letter-spacing: -.02em;
+    color: var(--mx-label); margin-bottom: 4px;
+}
+div.st-key-view_bar .panel-title {font-size: 20px; margin-bottom: 0; line-height: 1.25;}
+/* 标题统一左对齐：副标题、标签页、卡片本来都是左沿起排，标题单独居中会让
+   每一页的顶部看起来「错位」一格。三段式工具栏改成「返回 + 标题 + 右侧动作」。 */
+div.st-key-view_bar .panel-title, div.st-key-view_bar .panel-sub {text-align: left;}
+div.st-key-view_bar .panel-sub {
+    border: 0 !important; padding: 0 !important; margin: 2px 0 0 !important;
+    font-size: 11.5px !important; line-height: 1.4 !important; color: #7B818B !important;
+    /* 部分页面副标题是一条很长的本机路径，允许折两行而不是顶到右沿 */
+    max-width: 100%; overflow-wrap: anywhere;
+}
+/* 「问助手」贴内容区右沿：之前它落在右侧 1/3 栏的左端，离右沿还差 200px，
+   在一整片空白里显得像随手放的。这里把末列收成 flex 右对齐。 */
+div.st-key-view_bar div[data-testid="stColumn"]:has(.st-key-view_assist_toggle) {
+    display: flex; align-items: center; justify-content: flex-end;
+}
+div.st-key-view_bar div[data-testid="stColumn"]:has(.st-key-view_assist_toggle) > div[data-testid="stVerticalBlock"] {
+    width: auto; align-items: flex-end;
+}
+div.st-key-view_bar div[data-testid="stColumn"]:has(.st-key-view_assist_toggle) [data-testid="stElementContainer"] {
+    width: auto;
+}
+/* 「搜索框 + 共 N 条」这类工具行：计数靠右沿对齐，不在中间悬着 */
+div.st-key-mem_search_row div[data-testid="stColumn"]:last-child {
+    display: flex; justify-content: flex-end;
+}
+div.st-key-mem_search_row div[data-testid="stColumn"]:last-child > div[data-testid="stVerticalBlock"] {
+    width: auto; align-items: flex-end;
+}
+div.st-key-mem_search_row div[data-testid="stColumn"]:last-child [data-testid="stElementContainer"] {
+    width: auto;
+}
+/* 视图工具栏：返回 / 标题 / 问助手 落在同一条 44px 基线上，
+   返回做成无边框的导航按钮，标题右侧不再孤零零留一大片空白 */
+div.st-key-view_bar {margin: 0 0 10px;}
+div.st-key-view_bar button {
+    min-height: 36px !important; border-radius: 10px !important;
+}
+/* 「问助手」按内容定宽、贴右侧栏边：三段式工具栏的右侧动作不该占满一整列 */
+div.st-key-view_assist_toggle [data-testid="stButton"] {
+    display: flex; justify-content: flex-end;
+}
+div.st-key-view_assist_toggle button {
+    width: auto !important; padding: 0 14px !important; gap: 6px !important;
+    /* 6% 的蓝底在白页上几乎等于禁用态；改成白底蓝字 + 一圈淡蓝描边 */
+    background: #FFFFFF !important;
+    border: 1px solid #CFDFF7 !important;
+    color: #0B5FD0 !important;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .04) !important;
+}
+div.st-key-view_assist_toggle button:hover {
+    background: #F5F9FF !important; border-color: #B9D4FF !important;
+}
+div.st-key-view_assist_toggle button [data-testid="stIconMaterial"] {color: #0B5FD0 !important;}
+div.st-key-panel_back button {
+    justify-content: flex-start !important;
+    padding-left: 2px !important;
+    border: 0 !important; background: transparent !important;
+    box-shadow: none !important; color: var(--mx-blue) !important;
+}
+div.st-key-panel_back button p {
+    font-size: 13px !important; font-weight: 550 !important;
+    color: var(--mx-blue) !important;
+}
+div.st-key-panel_back button:hover {background: rgba(0, 122, 255, .07) !important;}
+div.st-key-view_assist_toggle button {
+    font-size: 12.5px !important; font-weight: 560 !important;
+    border: 1px solid rgba(0, 122, 255, .18) !important;
+    background: rgba(0, 122, 255, .06) !important;
+    color: var(--mx-blue) !important;
+}
+div.st-key-view_assist_toggle button:hover {background: rgba(0, 122, 255, .12) !important;}
+div.st-key-lib_col .panel-sub {
+    font-size: 11.5px; color: var(--mx-label-2); line-height: 1.5;
+    padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--mx-separator);
+}
+
+/* 上传区：整块可点，虚线框 + 居中的图标与两行说明 */
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] {
+    border: 1px dashed #DFE3E9 !important;
+    border-radius: 16px !important;
+    background: #FBFCFD !important;
+    min-height: 146px;
+    padding: 16px !important;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 13px;
+    text-align: center; cursor: pointer;
+    transition: border-color .16s ease, background .16s ease, box-shadow .16s ease;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"]:hover {
+    border-color: #C3CAD4 !important; background: #FFFFFF !important;
+    box-shadow: 0 2px 10px rgba(16, 24, 40, .045);
+}
+
+/* 圆形上传按钮：文字藏起来，只留图标 */
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"]) {
+    width: 40px !important; height: 40px !important; min-height: 40px !important;
+    padding: 0 !important; border-radius: 50% !important;
+    border: 1px solid transparent !important; background: #F1F3F7 !important;
+    box-shadow: none !important; position: relative;
+    display: flex; align-items: center; justify-content: center; gap: 0 !important;
+    transition: background .16s ease, transform .16s ease;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"]) p {display: none !important;}
+/* 原生 material 图标与内层容器都藏掉，改用绝对居中的描边图标；
+   data URI 必须 percent-encode，直接写尖括号会让整段样式失效 */
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"]) > div,
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"]) [data-testid="stIconMaterial"] {display: none !important;}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"])::after {
+    content: ""; position: absolute; inset: 0; margin: auto;
+    width: 19px; height: 19px; background: #464C55;
+    -webkit-mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 15.5V4'/%3E%3Cpath d='m7.5 8.5 4.5-4.5 4.5 4.5'/%3E%3Cpath d='M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15'/%3E%3C/svg%3E") center / 19px no-repeat;
+            mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 15.5V4'/%3E%3Cpath d='m7.5 8.5 4.5-4.5 4.5 4.5'/%3E%3Cpath d='M4.5 15v3.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V15'/%3E%3C/svg%3E") center / 19px no-repeat;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"]):hover {background: #E9ECF2 !important; transform: translateY(-1px);}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button:not([data-testid="stBaseButton-minimal"]):not([data-testid="stFileUploaderDeleteBtn"]):not([data-testid="stBaseButton-borderlessIcon"]):hover::after {background: #1D2025;}
+
+/* 两行文案：主句深色、副句浅色 */
+div.st-key-lib_col [data-testid="stFileUploaderDropzoneInstructions"] {
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center;
+    gap: 6px; margin: 0; padding: 0;
+    flex: 0 0 auto !important;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzoneInstructions"] > div {display: none !important;}
+div.st-key-lib_col [data-testid="stFileUploaderDropzoneInstructions"]::before {
+    content: "拖拽文件到此处，或点击上传";
+    font-size: 13px; color: #25282D; font-weight: 600; line-height: 1.4;
+    letter-spacing: .01em;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzoneInstructions"]::after {
+    content: "__UPLOAD_HINT__";
+    font-size: 10.5px; color: #A9AFB9; line-height: 1.45;
+    /* 中栏窄到 330px 时这一行会顶到右沿被切掉「20MB」的后半截，
+       允许换行并按可用宽度居中，两行也放得下。 */
+    white-space: normal; text-align: center; max-width: 100%;
+    padding: 0 6px; box-sizing: border-box;
+}
+
+/* 已选文件：整块收成一条横向文件条（芯片 + 继续添加），不再撑 146px */
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) {
+    min-height: 0 !important;
+    padding: 11px 13px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"]:has([data-testid="stFileChips"]) > div {
+    width: 100%; min-width: 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+div.st-key-lib_col [data-testid="stFileChips"] {display: flex; flex-wrap: wrap; gap: 6px; min-width: 0;}
+div.st-key-lib_col [data-testid="stFileChip"] {
+    background: #F7F8FA !important;
+    border: 1px solid #EEF0F4 !important;
+    border-radius: 10px !important;
+    padding: 3px 8px 3px 3px !important;
+    gap: 8px !important;
+}
+div.st-key-lib_col [data-testid="stFileChip"] > div:first-child {
+    width: 24px !important; height: 24px !important; min-width: 24px !important;
+    border-radius: 6px !important;
+    background: #E8EBF1 !important; color: #5C636E !important;
+}
+div.st-key-lib_col [data-testid="stFileChip"] > div:first-child svg {width: 14px !important; height: 14px !important;}
+div.st-key-lib_col [data-testid="stFileChipName"] {
+    font-size: 12px !important; font-weight: 500 !important; color: #2A2E35 !important;
+}
+/* 文件名与大小并排，芯片更矮 */
+div.st-key-lib_col [data-testid="stFileChip"] > div:nth-child(2) {
+    flex-direction: row !important; align-items: baseline !important; gap: 6px;
+}
+div.st-key-lib_col [data-testid="stFileChip"] > div:nth-child(2) > div:last-child {
+    font-size: 10.5px !important; color: #A6ADB8 !important; line-height: 1.4;
+}
+/* 删除按钮：去掉默认的实心圆叉，换成细描边的小叉 */
+div.st-key-lib_col [data-testid="stFileChipDeleteBtn"] button {
+    width: 17px !important; height: 17px !important; min-height: 17px !important;
+    padding: 0 !important; border-radius: 5px !important;
+    background: transparent !important; position: relative;
+}
+div.st-key-lib_col [data-testid="stFileChipDeleteBtn"] button svg {display: none !important;}
+div.st-key-lib_col [data-testid="stFileChipDeleteBtn"] button::after {
+    content: ""; position: absolute; inset: 0; margin: auto; width: 10px; height: 10px;
+    background: #AFB5BF;
+    -webkit-mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E") center / 10px no-repeat;
+            mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E") center / 10px no-repeat;
+}
+div.st-key-lib_col [data-testid="stFileChipDeleteBtn"] button:hover {background: #ECEEF2 !important;}
+div.st-key-lib_col [data-testid="stFileChipDeleteBtn"] button:hover::after {background: #6B7280;}
+
+/* 「继续添加」：borderlessIcon 按钮改成小描边胶囊 */
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button[data-testid="stBaseButton-borderlessIcon"] {
+    width: auto !important; height: 26px !important; min-height: 26px !important;
+    padding: 0 9px !important; border-radius: 8px !important;
+    border: 1px solid #E6E9EE !important; background: #FFFFFF !important;
+    flex: 0 0 auto !important; position: static;
+}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button[data-testid="stBaseButton-borderlessIcon"]:hover {background: #F7F8FA !important;}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button[data-testid="stBaseButton-borderlessIcon"] > div {display: none !important;}
+div.st-key-lib_col [data-testid="stFileUploaderDropzone"] button[data-testid="stBaseButton-borderlessIcon"]::after {
+    content: "继续添加"; position: static; inset: auto; margin: 0;
+    width: auto !important; height: auto !important;
+    background: none !important; -webkit-mask: none !important; mask: none !important;
+    font-size: 11.5px; font-weight: 500; color: #4B5058; line-height: 1;
+    white-space: nowrap;
+}
+[data-testid="stFileUploader"] section > input + div {width: 100%;}
+[data-testid="stFileUploaderFile"] {font-size: 11.5px;}
+
+/* 面包屑 + 新建 */
+.crumb {font-size: 11.5px; color:#6B7280; line-height: 1.4;}
+.crumb span {color:#BFC4CC; margin: 0 5px;}
+
+/* 表格头 */
+div.st-key-tbl_head {padding: 2px 2px 0; border-bottom: 1px solid #EDEFF2; margin-bottom: 2px;}
+.th {
+    font-size: 10.5px; letter-spacing: .06em; color:#9AA1AC; font-weight: 600;
+    text-transform: uppercase; padding-bottom: 8px; white-space: nowrap;
+}
+
+/* 表格行 */
+div[class*="st-key-docrow_"] {
+    display: flex; flex-direction: column; justify-content: center;
+    min-height: 54px;
+    padding: 5px 4px;
+    border-bottom: 1px solid #F2F3F6;
+    border-radius: 9px;
+    transition: background-color .16s var(--ws-ease), box-shadow .16s var(--ws-ease);
+}
+div[class*="st-key-docrow_"]:hover {
+    background: #F7F9FC;
+    box-shadow: inset 0 0 0 1px rgba(0, 113, 227, .06);
+}
+div[class*="st-key-docrow_"] div[data-testid="stHorizontalBlock"] {gap: 4px !important; align-items: center;}
+/* 行内纵向间距压到 2px：文件名按钮与下方标签本是一组，不该按 10px 段落间距排 */
+div[class*="st-key-docrow_"] div[data-testid="stVerticalBlock"] {gap: 2px !important;}
+/* 操作列：三个图标按钮横排并右对齐，否则会竖着叠成一根 90px 的长条 */
+div[class*="st-key-docrow_"] div[data-testid="stColumn"]:last-child {
+    display: flex; justify-content: flex-end;
+    overflow: visible; min-width: 0;
+}
+div[class*="st-key-docrow_"] div[data-testid="stColumn"]:last-child > div[data-testid="stVerticalBlock"] {
+    display: flex; flex-direction: row; align-items: center;
+    justify-content: flex-end; flex-wrap: nowrap;
+    gap: 5px !important;
+}
+div[class*="st-key-docrow_"] div[data-testid="stColumn"]:last-child div[data-testid="stElementContainer"] {
+    width: auto !important; flex: 0 0 auto;
+}
+/* 表头「操作」和图标右沿差 2px 会看出来歪；给它同样的内缩，两者落在同一条竖线上 */
+.th-right {text-align: right; padding-right: 2px;}
+/* 表头与行用同一套列宽，否则「操作」会飘在图标左边半个身位 */
+div.st-key-tbl_head div[data-testid="stHorizontalBlock"] {gap: 4px !important; align-items: center;}
+
+.fname {display:flex; align-items:center; gap:8px; min-width:0;}
+.fico {
+    flex: 0 0 22px; width: 22px; height: 22px; border-radius: 6px;
+    font-size: 8px; font-weight: 700; letter-spacing: .02em;
+    display:inline-flex; align-items:center; justify-content:center;
+}
+.fico.pdf {background:#FDECEC; color:#D64545;}
+.fico.doc {background:#EAF1FE; color:#2F6FED;}
+.fico.md  {background:#FFF4E5; color:#C77700;}
+.fico.txt {background:#EEF0F3; color:#5B6169;}
+.fico.img {background:#E9F7F1; color:#12805F;}
+.fico.sheet {background:#EAF7EC; color:#1F7A3D;}
+.ftext {
+    font-size: 12px; color:#23262B; font-weight: 500;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.fmeta {font-size: 10px; color:#A3A9B3; white-space: nowrap;}
+
+/* 状态胶囊：字号取整数 px。9.5px 这类半像素字号会让中文字形落在亚像素栅格上，
+   Windows 下笔画糊成一团；11px + 500/600 字重才是能看清的下限。 */
+.pill {
+    display:inline-flex; align-items: center;
+    font-size: 11px; font-weight: 600; line-height: 1.45;
+    padding: 1px 8px; border-radius: 999px; white-space: nowrap;
+}
+/* 胶囊是 inline-block 时按基线排，行盒的 strut 比胶囊高，整颗会往下坠 10px 左右：
+   同一行里「类型」和图标在行中线上，状态却明显偏低。改成 flex 行内块后垂直居中对齐。 */
+div[class*="st-key-docrow_"] div[data-testid="stColumn"] div[data-testid="stHtml"]:has(.pill) {
+    display: flex; align-items: center; line-height: 1;
+}
+.pill.ok {background:#E7F6EE; color:#12805A;}
+.pill.warn {background:#FFF3E0; color:#B26A00;}
+.pill.soft {background:#F1F3F7; color:#6E747E;}  /* 解析信息（2 表 / 图述 / OCR），跟用户标签区分开 */
+/* 标签行：窄列里多个标签要能整齐换行，靠 gap 统一间距，不用每个 pill 自己带 margin */
+.tagline {display:flex; flex-wrap:wrap; gap:4px; margin:1px 0 0; line-height:1;}
+/* 中栏被助手挤到 447px 时，7 列塞不下：隐藏「大小」「更新于」，把宽度让给文件名。
+   阈值取 560：1440 屏中栏 447 走窄版，1920 屏中栏 615 仍显示完整 7 列。 */
+div.st-key-lib_col {container-type: inline-size;}
+@container (max-width: 560px) {
+    div[class*="st-key-docrow_"] div[data-testid="stColumn"]:nth-child(5),
+    div[class*="st-key-docrow_"] div[data-testid="stColumn"]:nth-child(6),
+    div[class*="st-key-tbl_head"] div[data-testid="stColumn"]:nth-child(5),
+    div[class*="st-key-tbl_head"] div[data-testid="stColumn"]:nth-child(6) {display: none;}
+    /* 只 display:none 不够——剩下 5 列还按原比例分，文件名只拿到 160px
+       （「建设出监教育回归指导中…」），状态与操作之间又空出一大截。
+       换成定宽网格：勾选框 22 / 文件名吃满剩余 / 类型 40 / 状态 66 / 操作 96。
+       操作 80px 时三个 24px 图标正好顶到列沿，再窄一点第三颗（删除）就被裁掉半个。 */
+    div[class*="st-key-docrow_"] div[data-testid="stHorizontalBlock"],
+    div.st-key-tbl_head div[data-testid="stHorizontalBlock"] {
+        display: grid !important;
+        grid-template-columns: 22px minmax(0, 1fr) 40px 66px 96px;
+        column-gap: 10px !important; row-gap: 0 !important;
+        align-items: center !important;
+    }
+    div[class*="st-key-docrow_"] div[data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+    div.st-key-tbl_head div[data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        width: auto !important; flex: 0 1 auto !important; min-width: 0 !important;
+    }
+    div[class*="st-key-docrow_"] div[data-testid="stColumn"]:first-child {
+        display: flex; align-items: center; justify-content: flex-start;
+    }
+}
+/* 助手打开后中栏只剩 447px：四列指标卡每张约 100px，
+   「167.8 KB」会被截成「167.8…」。窄到这个程度就退成两列。 */
+@container (max-width: 620px) {
+    .ws-stats {grid-template-columns: repeat(2, minmax(0, 1fr)) !important;}
+}
+/* 768 高的笔记本屏：首屏比 900 少 132px，5 份文档就会把分页条挤出可视区。
+   这一档只压纵向尺寸（卡片内边距 / 上传条 / 行高 / 段落间距），字号不动。 */
+@media (max-height: 820px) {
+    div.st-key-lib_col {gap: 5px;}
+    /* 中栏留白左右必须同宽：18px 那档在 110% 缩放下右侧只剩 23px，
+       整列看上去整体右移。这里统一收到 16px，与卡片内边距同一节奏。 */
+    div[data-testid="stColumn"]:has(.st-key-lib_col) {padding: 16px 16px 12px;}
+    div.st-key-lib_col .stat-grid {margin: 6px 0 8px; gap: 8px;}
+    .stat-card {padding: 9px 11px 9px;}
+    .stat-val {margin-top: 5px;}
+    .stat-sub {margin-top: 3px;}
+    div.st-key-lib_col [data-testid="stFileUploaderDropzone"] {
+        min-height: 68px !important; padding: 9px 14px !important;
+    }
+    div[class*="st-key-docrow_"] {min-height: 50px; padding: 4px;}
+    .notice {padding: 9px 12px; font-size: 11.5px; margin-top: 2px;}
+    .pager {margin-top: 4px; padding-top: 5px;}
+}
+/* 中栏被压到 470px 以下时（110% 缩放的 13 寸屏、助手栏展开），
+   搜索框 + 两个下拉 + 刷新挤一行会把「全部类型 / 全部状态」截成「全部类 / 全部状」。
+   这一档改用定宽网格：搜索让出一档，两个下拉各保 78px，文字才读得全。 */
+@container (max-width: 520px) {
+    div.st-key-lib_tools div[data-testid="stHorizontalBlock"] {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1.1fr) minmax(78px, 1fr) minmax(78px, 1fr) 30px;
+        column-gap: 6px !important; row-gap: 0 !important;
+        align-items: center !important;
+    }
+    div.st-key-lib_tools div[data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        width: auto !important; flex: 1 1 auto !important; min-width: 0 !important;
+    }
+    /* 下拉里的文字跟着收一档，宁可小 0.5px 也不要出现省略号 */
+    div.st-key-lib_tools div[data-testid="stSelectbox"] div[data-baseweb="select"] > div {
+        padding-left: 8px !important; padding-right: 4px !important;
+    }
+    div.st-key-lib_tools div[data-testid="stSelectbox"] p {font-size: 11.5px !important;}
+}
+/* 720px 左右的可用高度（110% 缩放的 768 屏）：再压一档纵向尺寸，
+   让文件列表的分页条和右栏输入框都留在首屏里，而不是被窗口下沿切掉。 */
+@media (max-height: 780px) {
+    div.st-key-lib_col {gap: 4px;}
+    div[data-testid="stColumn"]:has(.st-key-lib_col) {padding: 14px 16px 10px;}
+    .stat-card {padding: 8px 10px;}
+    .stat-val {font-size: 19px !important; margin-top: 3px;}
+    div.st-key-lib_col [data-testid="stFileUploaderDropzone"] {
+        min-height: 58px !important; padding: 7px 12px !important;
+    }
+    div[class*="st-key-docrow_"] {min-height: 46px; padding: 3px 4px;}
+    .pager {margin-top: 2px; padding-top: 3px; font-size: 10.5px;}
+    div.st-key-chat_head {padding: 9px 16px 8px;}
+    div.st-key-chat_head button {min-height: 28px !important; height: 28px !important;}
+    div.st-key-chat_area {padding: 12px 16px 6px;}
+}
+/* --- 主操作按钮：主题主色是近黑，实心按钮会像禁用态；统一成系统蓝 --- */
+:is(div.st-key-lib_col, div[role="dialog"]) button[data-testid="stBaseButton-primary"] {
+    background: linear-gradient(180deg, #0A84FF, var(--mx-blue)) !important;
+    border-color: var(--mx-blue) !important;
+    box-shadow: 0 2px 8px rgba(0, 113, 227, .20) !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) button[data-testid="stBaseButton-primary"] p,
+:is(div.st-key-lib_col, div[role="dialog"]) button[data-testid="stBaseButton-primary"] [data-testid="stIconMaterial"] {
+    color: #FFFFFF !important; font-weight: 600 !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) button[data-testid="stBaseButton-primary"]:hover {
+    background: linear-gradient(180deg, #0A84FF, #0062CC) !important;
+}
+
+/* 文件类型 Tab：四个内容宽度的胶囊靠左排成一条，而不是各占 1/4 宽。
+   平分四列时选中块会拉成 110px 的长条，四个数字之间空得能跑马；
+   收成内容宽度后一眼就是「全部文件 5 · 文档 4 · 表格 1 · 图片 0」。 */
+div.st-key-file_tabs div[data-testid="stHorizontalBlock"] {
+    display: flex !important; align-items: center;
+    gap: 4px !important; width: 100%;
+}
+div.st-key-file_tabs div[data-testid="stColumn"] {
+    flex: 0 0 auto !important; width: auto !important; min-width: 0 !important;
+}
+div.st-key-file_tabs div[data-testid="stColumn"] > div {
+    width: auto !important; align-items: flex-start;
+}
+div.st-key-file_tabs div[data-testid="stElementContainer"] {width: auto !important;}
+div[class*="st-key-filetab_"] button {
+    width: auto !important;
+    min-height: 30px !important; height: 30px !important;
+    padding: 0 11px !important; border-radius: 8px !important;
+    border: 1px solid transparent !important; background: transparent !important;
+    box-shadow: none !important;
+}
+div[class*="st-key-filetab_"] button p {
+    font-size: 12px !important; white-space: nowrap !important;
+    transition: color .18s var(--ws-ease) !important;
+}
+
+/* 选中态：浅蓝胶囊（与工作区 Tab、参考图 4 的筛选行同一套语言）。
+   白底浮块放在白页面上等于没选中，整排只剩灰字。 */
+div[class*="st-key-filetab_"] button[data-testid="stBaseButton-primary"] {
+    background: #EAF2FF !important; border: 1px solid #E1EDFF !important;
+    box-shadow: none !important;
+}
+div[class*="st-key-filetab_"] button[data-testid="stBaseButton-primary"] p {
+    color: #0A66D6 !important; font-weight: 620 !important;
+}
+div[class*="st-key-filetab_"] button[data-testid="stBaseButton-tertiary"] p {color:#5E656E !important;}
+div[class*="st-key-filetab_"] button[data-testid="stBaseButton-tertiary"]:hover {
+    background: #F4F5F8 !important; border-color: transparent !important;
+}
+div[class*="st-key-filetab_"] button[data-testid="stBaseButton-tertiary"]:hover p {color:#15181D !important;}
+
+/* --- 顶栏：面包屑 + 两个操作按钮 --- */
+/* 按钮改成内容宽度并靠右聚拢：平分成三列时「新建文件夹」会被拉成 151px 的白条，
+   比左边那一行面包屑重得多，第一眼看到的是两个大色块。 */
+div.st-key-lib_top div[data-testid="stHorizontalBlock"] {gap: 8px !important; align-items: center;}
+div.st-key-lib_top div[data-testid="stColumn"]:nth-child(2) {
+    flex: 0 0 auto !important; width: auto !important; margin-left: auto;
+}
+div.st-key-lib_top div[data-testid="stColumn"]:nth-child(3) {
+    flex: 0 0 auto !important; width: auto !important;
+}
+div.st-key-lib_top div[data-testid="stElementContainer"] {width: auto !important;}
+div.st-key-lib_top button {
+    width: auto !important; min-height: 34px !important; height: 34px !important;
+    padding: 0 13px !important; border-radius: 9px !important;
+    font-size: 12.5px !important;
+}
+
+/* --- 工具条：搜索 / 类型 / 状态 / 刷新 一条基线 ---
+   Streamlit 1.67 的 selectbox 换成了 react-aria ComboBox（不再是 baseweb），
+   所以这里按 [role="group"] 选，高度统一 36px；否则输入框 40、下拉 40、
+   刷新按钮 36，四个控件底边参差 4px。 */
+div.st-key-lib_tools div[data-testid="stHorizontalBlock"] {gap: 8px !important; align-items: center;}
+div.st-key-lib_tools [data-testid="stTextInputRootElement"],
+div.st-key-lib_tools [role="group"] {
+    min-height: 36px !important; height: 36px !important;
+    border-radius: 9px !important;
+    border: 1px solid #E6E8ED !important;
+    background: #FFFFFF !important;
+    box-shadow: none !important;
+    transition: border-color .16s var(--ws-ease), box-shadow .16s var(--ws-ease),
+                background-color .16s var(--ws-ease) !important;
+}
+div.st-key-lib_tools [data-testid="stTextInputRootElement"]:focus-within,
+div.st-key-lib_tools [role="group"]:focus-within {
+    border-color: #B9D4FF !important;
+    box-shadow: 0 0 0 3px rgba(0, 113, 227, .10) !important;
+}
+div.st-key-lib_tools input {font-size: 12.5px !important; color: #22262C !important;}
+/* 下拉右侧的箭头按钮：别再套一层白底描边，否则一个下拉看起来像两个拼接的控件 */
+div.st-key-lib_tools [role="group"] button {
+    width: 26px !important; min-width: 26px !important;
+    height: 26px !important; min-height: 26px !important;
+    margin: 0 3px 0 0 !important; padding: 0 !important;
+    border: 0 !important; background: transparent !important;
+    box-shadow: none !important; border-radius: 7px !important;
+    color: #8A9099 !important;
+}
+div.st-key-lib_tools [role="group"] button:hover {
+    background: #F1F3F7 !important; color: #1D2025 !important;
+}
+div.st-key-lib_tools [role="group"] button svg {width: 16px !important; height: 16px !important;}
+/* 刷新：与 36px 输入框同高的圆角方按钮，悬停给一点蓝 */
+div.st-key-lib_refresh button {
+    height: 36px !important; width: 36px !important; min-height: 36px !important;
+    padding: 0 !important; border-radius: 9px !important;
+    border: 1px solid #E6E8ED !important; background: #FFFFFF !important;
+    color: #6B7280 !important;
+}
+div.st-key-lib_refresh button:hover {
+    background: #F5F8FD !important; border-color: #D8E4F7 !important; color: #1F6BE0 !important;
+}
+
+.cell {font-size: 11px; color:#6E747E; white-space: nowrap;}
+.cell.size {color:#7E848E;}
+
+/* 行内按钮分两类：文件名是「文字按钮」，末尾三个是「图标按钮」。
+   旧规则一律 width:24px，把文件名也压成 24px——列表里只剩「建…」两个字。
+   现在只把图标按钮收成 24px 方按钮，文字按钮铺满整列并省略号截断。 */
+div[class*="st-key-docrow_"] button:has([data-testid="stIconMaterial"]) {
+    min-height: 24px !important; height: 24px !important; width: 24px !important;
+    padding: 0 !important; border: none !important; background: transparent !important;
+    color: #A6ADB8 !important; box-shadow: none !important;
+    border-radius: 7px !important;
+    transition: background-color .15s var(--ws-ease), color .15s var(--ws-ease),
+                transform .12s var(--ws-ease) !important;
+}
+/* 三个图标的语义不同，悬停色也要分开：预览=蓝、版本=中性、删除=红。
+   以前一律变红，鼠标扫过一行会像连按了三次删除。 */
+div[class*="st-key-docrow_"] div[class*="st-key-view_"] button:hover {
+    color: #1F6BE0 !important; background: #EDF3FE !important;
+}
+div[class*="st-key-docrow_"] div[class*="st-key-km_doc_"] button:hover {
+    color: #4B5563 !important; background: #F1F2F5 !important;
+}
+div[class*="st-key-docrow_"] div[class*="st-key-del_"] button:hover {
+    color: #D64545 !important; background: #FDECEC !important;
+}
+div[class*="st-key-docrow_"]:hover button:has([data-testid="stIconMaterial"]) {color: #8A919C !important;}
+div[class*="st-key-docrow_"] button:has([data-testid="stIconMaterial"]):active {transform: scale(.92) !important;}
+/* 文字按钮（文件名） */
+div[class*="st-key-docrow_"] button:not(:has([data-testid="stIconMaterial"])) {
+    width: 100% !important; min-height: 22px !important; height: 22px !important;
+    padding: 0 !important; border: none !important; background: transparent !important;
+    box-shadow: none !important; justify-content: flex-start !important;
+    color: #23262B !important;
+}
+div[class*="st-key-docrow_"] button:not(:has([data-testid="stIconMaterial"])) > div {
+    width: 100%; justify-content: flex-start !important; gap: 0 !important;
+}
+div[class*="st-key-docrow_"] button:not(:has([data-testid="stIconMaterial"])) [data-testid="stMarkdownContainer"] {
+    min-width: 0 !important; width: 100%; overflow: hidden;
+}
+div[class*="st-key-docrow_"] button:not(:has([data-testid="stIconMaterial"])) p {
+    font-size: 12.5px !important; font-weight: 500 !important; color: #1F2228 !important;
+    letter-spacing: -.005em !important;
+    white-space: nowrap !important; overflow: hidden !important;
+    text-overflow: ellipsis !important; text-align: left !important;
+}
+div[class*="st-key-docrow_"] button:not(:has([data-testid="stIconMaterial"])):hover p {
+    color: var(--mx-blue) !important; text-decoration: underline;
+    text-underline-offset: 2px;
+}
+div[class*="st-key-docrow_"] button [data-testid="stIconMaterial"] {font-size: 14px !important;}
+
+.empty {
+    border: 1px dashed #E1E4E9; border-radius: 12px; background: #FCFCFD;
+    padding: 22px 14px; text-align: center;
+    font-size: 12px; color:#8B919B; line-height: 1.9;
+}
+.empty b {display:block; font-size: 12.5px; color:#5B6169; font-weight: 600; margin-bottom: 2px;}
+
+.notice {
+    font-size: 11px; line-height: 1.6; padding: 7px 10px; border-radius: 9px;
+    margin: 2px 0;
+}
+.notice.ok {background:#F0FAF5; color:#12805A; border: 1px solid #D9F0E5;}
+.notice.err {background:#FEF2F2; color:#B43434; border: 1px solid #FADCDC;}
+.notice.warn {background:#FFFAF0; color:#96610A; border: 1px solid #F7E7C8;}
+
+/* ============ 右栏：对话 ============ */
+div[data-testid="stColumn"]:has(.st-key-chat_col) {
+    border-left: 1px solid #EDEFF2;
+    border-radius: 0 18px 18px 0;
+    padding: 0;
+}
+div.st-key-chat_col {gap: 0;}
+
+div.st-key-chat_head {
+    padding: 12px 18px 11px;
+    border-bottom: 1px solid var(--mx-separator);
+    background: linear-gradient(180deg, rgba(255, 255, 255, .92), rgba(250, 250, 252, .72));
+    backdrop-filter: saturate(180%) blur(14px);
+    -webkit-backdrop-filter: saturate(180%) blur(14px);
+}
+div.st-key-chat_head div[data-testid="stHorizontalBlock"] {align-items: center;}
+.chat-head {display:flex; align-items:center; gap: 9px;}
+.chat-ava {
+    width: 30px; height: 30px; border-radius: 50%; flex: 0 0 30px;
+    background: linear-gradient(140deg, #2B2E34 0%, #4B5058 100%);
+    color:#fff; display:flex; align-items:center; justify-content:center; font-size: 13px;
+}
+.chat-name {font-size: 13px; font-weight: 650; color:#1D2025; line-height: 1.3;}
+.chat-state {font-size: 10.5px; color:#8B919B; display:flex; align-items:center; gap: 5px;}
+.dot {width: 5px; height: 5px; border-radius: 50%; background:#12805A; display:inline-block;}
+.dot.warn {background:#E0A03A;}
+
+/* ---------- 聊天头部的小控件：统一尺寸 / 间距 / 四态反馈 ---------- */
+div.st-key-chat_head div[data-testid="stHorizontalBlock"] {gap: 8px !important;}
+/* 右侧控件组：横向排一行、整体右对齐、8px 等距（不再各占一列导致间距不均） */
+div.st-key-chat_head div[data-testid="stColumn"]:has(button) > div {
+    display: flex; flex-direction: row; align-items: center;
+    justify-content: flex-end; gap: 8px;
+}
+div.st-key-chat_head div[data-testid="stColumn"]:has(button) > div > * {flex: 0 0 auto;}
+div.st-key-chat_head div[data-testid="stPopover"] {width: auto;}
+div.st-key-chat_head button {
+    min-height: 30px !important; height: 30px !important;
+    padding: 0 10px !important;
+    border: 1px solid #E7E9ED !important; border-radius: 9px !important;
+    background: #FFFFFF !important; color: #6B7280 !important;
+    box-shadow: none !important; font-size: 12px !important;
+    display: inline-flex !important; align-items: center !important;
+    justify-content: center !important;
+    transition: background-color .15s ease, border-color .15s ease,
+                color .15s ease, box-shadow .15s ease;
+}
+div.st-key-chat_head button:hover {
+    background: #F5F6F8 !important; border-color: #DFE3E9 !important; color: #1D2025 !important;
+}
+div.st-key-chat_head button:focus-visible {
+    outline: none !important; border-color: #C3CAD4 !important;
+    box-shadow: 0 0 0 3px rgba(38, 41, 46, .10) !important;
+}
+div.st-key-chat_head button:active {
+    background: #ECEEF2 !important; border-color: #D5DAE2 !important;
+}
+div.st-key-chat_head button:disabled,
+div.st-key-chat_head button:disabled:hover {
+    background: #FAFBFC !important; border-color: #EFF1F4 !important;
+    color: #B7BDC7 !important; cursor: not-allowed !important;
+}
+div.st-key-chat_head button [data-testid="stIconMaterial"] {
+    font-size: 16px !important; line-height: 1 !important;
+}
+/* 纯图标按钮（新建对话）：正方形热区 */
+div.st-key-chat_head [data-testid="stBaseButton-tertiary"] {
+    width: 30px !important; min-width: 30px !important; padding: 0 !important;
+}
+/* popover 按钮：图标 + 文字 + 箭头 一行排齐，宽度随内容 */
+div.st-key-chat_head button[data-testid="stPopoverButton"] {
+    width: auto !important; min-width: 30px !important; padding: 0 10px !important;
+}
+div.st-key-chat_head button[data-testid="stPopoverButton"] > div {
+    margin-right: 0 !important; gap: 6px !important; align-items: center !important;
+}
+div.st-key-chat_head button[data-testid="stPopoverButton"] > div > div {
+    align-items: center !important; margin-top: 0 !important;
+}
+/* display:contents 的那层 span 不参与布局，包一层 flex 才能让图标与文字垂直居中 */
+div.st-key-chat_head button[data-testid="stPopoverButton"] span[style*="display: contents"] {
+    display: flex !important; align-items: center !important;
+}
+div.st-key-chat_head button[data-testid="stPopoverButton"] p {
+    display: inline !important; margin: 0 !important; padding: 0 !important;
+    font-size: 12px !important; line-height: 1.5 !important;
+    color: #5C626B !important; white-space: nowrap !important;
+    text-decoration: none !important; border: 0 !important;
+}
+/* 文字容器本身也居中对齐，否则文字视觉中心会比图标低 2px */
+div.st-key-chat_head button[data-testid="stPopoverButton"] div[data-testid="stMarkdownContainer"] {
+    display: flex; align-items: center; height: auto !important; line-height: 1 !important;
+}
+div.st-key-chat_head button[data-testid="stPopoverButton"]:hover p {color: #1D2025 !important;}
+/* 右侧展开箭头弱化一档，与文字留出呼吸感 */
+div.st-key-chat_head button[data-testid="stPopoverButton"] > div > div[aria-hidden="true"] {
+    opacity: .5; margin-left: 2px;
+}
+div.st-key-chat_head button[data-testid="stPopoverButton"] > div > div[aria-hidden="true"]
+[data-testid="stIconMaterial"] {font-size: 14px !important;}
+/* 历史对话：30px 见方的图标按钮（窄栏里文字会被裁，图标＋tooltip 更清晰） */
+div.st-key-chat_head div.st-key-hist_menu button[data-testid="stPopoverButton"] {
+    width: 30px !important; min-width: 30px !important; padding: 0 !important;
+}
+div.st-key-chat_head div.st-key-hist_menu button p,
+div.st-key-chat_head div.st-key-hist_menu button > div > div[aria-hidden="true"] {display: none !important;}
+
+/* 消息列表：撑满剩余高度、自己滚动。
+   注意要改的是外层的 stLayoutWrapper（它带着 flex-basis: 520px），
+   只改内层 block 的 height 会被 flex 布局覆盖掉。 */
+div[data-testid="stLayoutWrapper"]:has(> div.st-key-chat_area) {
+    flex: 1 1 auto !important;
+    height: auto !important;
+    min-height: 160px;
+}
+div.st-key-chat_area {
+    height: 100% !important;
+    min-height: 0;
+    flex: 0 0 auto !important;
+    border: none !important;
+    background: transparent !important;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scroll-behavior: smooth;
+    gap: 2px;
+    padding: 16px 18px 8px;
+    scrollbar-gutter: auto;
+}
+/* 对话列表不显示滚动条（滚轮照常可滚），避免最右多出一条灰条 */
+div.st-key-chat_area::-webkit-scrollbar {width: 0; height: 0; display: none;}
+div.st-key-chat_area {scrollbar-width: none; -ms-overflow-style: none;}
+
+/* 消息列表：自己画气泡（st.chat_message 会把单行消息压成 6px 高） */
+.chat-list {display: flex; flex-direction: column; gap: 18px;}
+.msg {display: flex; align-items: flex-start; gap: 10px;}
+.msg.user {flex-direction: row-reverse;}
+
+.ava {
+    width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    line-height: 1; user-select: none;
+}
+.ava.bot {
+    background: #F4F5FA; color: #8D93C8;
+    border: 1px solid #E9EBF3; font-size: 13px;
+}
+.ava.user {background: #E9EBEF; color: #61666E; font-size: 11px; font-weight: 600;}
+
+.msg-body {
+    display: flex; flex-direction: column; align-items: flex-start;
+    min-width: 0; max-width: 86%;
+}
+.msg.user .msg-body {align-items: flex-end;}
+
+.bubble {
+    width: fit-content; max-width: 100%; min-width: 0;
+    background: rgba(255, 255, 255, .92);
+    border: 1px solid var(--mx-separator); border-radius: 16px;
+    padding: 12px 15px; font-size: 13px; line-height: 1.72; color: #2A2E35;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .025), 0 6px 16px rgba(0, 0, 0, .02);
+    word-break: break-word;
+}
+.bubble p {margin: 0 0 7px; font-size: 13px;}
+.bubble p:last-child {margin-bottom: 0;}
+.bubble ul, .bubble ol {margin: 4px 0 2px; padding-left: 17px;}
+.bubble li {margin: 5px 0; font-size: 13px; color: #464C55;}
+.bubble li::marker {color: #C2C7CF;}
+.bubble strong {font-weight: 650; color: #1F2228;}
+.bubble h1, .bubble h2, .bubble h3 {font-size: 13.5px; margin: 8px 0 4px; font-weight: 650;}
+.bubble code {background: #ECEEF2; border-radius: 4px; padding: 1px 4px; font-size: 12px;}
+.bubble blockquote {margin: 5px 0; padding-left: 10px; border-left: 2px solid #E1E4EA; color: #5B6169;}
+.bubble table {border-collapse: collapse; margin: 7px 0 9px; width: 100%; font-size: 12.5px; table-layout: auto;}
+.bubble th, .bubble td {border: 1px solid #E4E7EC; padding: 5px 8px; text-align: left; vertical-align: top; word-break: break-word;}
+.bubble th {background: #F6F7F9; font-weight: 650; color: #1F2228;}
+.bubble td {color: #464C55;}
+.bubble tbody tr:nth-child(even) td {background: #FAFBFC;}
+.bubble a {color: #5B8DEF; text-decoration: none;}
+.bubble a:hover {text-decoration: underline;}
+
+/* iMessage 式用户气泡：系统蓝渐变，白字与浅色链接 */
+.msg.user .bubble {
+    background: linear-gradient(180deg, #0A84FF, var(--mx-blue));
+    border-color: var(--mx-blue); color: #FFFFFF;
+    box-shadow: 0 2px 6px rgba(0, 113, 227, .20);
+}
+.msg.user .bubble p, .msg.user .bubble li, .msg.user .bubble strong {color: #FFFFFF;}
+.msg.user .bubble code {background: rgba(255,255,255,.18); color: #FFFFFF;}
+.msg.user .bubble a {color: #E8F1FF;}
+
+.bubble.error {background: #FEF2F2; border-color: #FADCDC; color: #B43434;}
+.bubble.error p {color: #B43434;}
+
+/* 引用编号：像参考图里的蓝色文件名 */
+.cite {color: #5B8DEF; font-weight: 600;}
+.doc-ref {color: #5B8DEF; font-weight: 500;}
+.msg.user .cite, .msg.user .doc-ref {color: #BFD2FF;}
+
+/* 时间戳：贴在气泡下方，与气泡左缘对齐 */
+.msg-time {
+    font-size: 10px; color: #A0A6AF; margin-top: 6px; padding: 0 3px;
+    letter-spacing: .01em; line-height: 1.4;
+}
+
+/* 引用资料（原生 details，不占 Streamlit 组件） */
+details.src-box {margin-top: 10px; border-top: 1px solid #EDEFF3; padding-top: 7px;}
+details.src-box summary {
+    cursor: pointer; font-size: 10.5px; color: #8A9099; outline: none;
+    list-style: none; user-select: none;
+}
+details.src-box summary::-webkit-details-marker {display: none;}
+details.src-box summary::before {content: "▸"; margin-right: 5px; color: #B3B8C1;}
+details.src-box[open] summary::before {content: "▾";}
+details.src-box[open] summary {margin-bottom: 6px;}
+
+/* 引用资料 */
+.src-item {border-left: 2px solid #E4E7EC; padding-left: 9px; margin-bottom: 9px; font-size: 11.5px; color:#3C4249;}
+.src-item b {font-size: 11.5px; color:#23262B; font-weight: 600;}
+.src-kb {
+    display: inline-block; margin-right: 5px; padding: 0 5px;
+    font-size: 10px; line-height: 15px; border-radius: 4px;
+    background: #EEF2FB; color: #4A5A87; font-weight: 500; vertical-align: 1px;
+}
+.src-meta {font-size: 10px; color:#A3A9B3; display: block; margin: 1px 0 3px;}
+.small-muted {color:#8B919B; font-size:11px;}
+
+/* 输入框：只保留一层描边，高度压到一行 */
+div.st-key-chat_input_wrap {padding: 6px 18px 0;}
+[data-testid="stChatInput"] {
+    border: 1px solid rgba(60, 60, 67, .14) !important;
+    border-radius: 18px !important;
+    background: rgba(255, 255, 255, .92) !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    padding: 6px 7px 6px 15px !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .03), 0 8px 20px rgba(0, 0, 0, .025) !important;
+    transition: border-color var(--t-base) var(--ease-out),
+                box-shadow var(--t-base) var(--ease-out) !important;
+}
+/* Streamlit 内层还有一层描边 + 灰底，去掉，否则会出现两层圆角框 */
+[data-testid="stChatInput"] > div {
+    border: none !important;
+    background: transparent !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    box-shadow: none !important;
+    gap: 6px !important;
+}
+/* 语音波形占位元素会额外撑出 8px 缩进，藏掉 */
+[data-testid="stChatInputWaveform"] {display: none !important;}
+/* 内层默认 space-between，会把输入起点右推；改成左对齐、按钮靠右。
+   多行时 Streamlit 会把按钮换到下一行，这里强行保持同一行、底部对齐。 */
+[data-testid="stChatInput"] > div > div {
+    justify-content: flex-start !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: flex-end !important;
+    column-gap: 0 !important;
+    padding-left: 0 !important;
+}
+[data-testid="stChatInput"] > div > div > div:first-child {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+}
+[data-testid="stChatInput"] > div > div > div:last-child {
+    flex: 0 0 32px !important;
+    width: 32px !important;
+    margin-left: 6px !important;
+}
+[data-testid="stChatInput"]:hover {border-color: rgba(60, 60, 67, .22) !important;}
+[data-testid="stChatInput"]:focus-within {
+    border-color: rgba(0, 113, 227, .55) !important;
+    box-shadow: 0 0 0 4px rgba(0, 113, 227, .10) !important;
+}
+[data-testid="stChatInput"] textarea {
+    font-size: 13px !important;
+    line-height: 22px !important;
+    padding: 5px 0 !important;
+    max-height: 132px !important;
+    overflow-y: auto !important;
+    color: #23262B !important;
+    caret-color: #26292E;
+}
+[data-testid="stChatInput"] textarea::placeholder {color: #AEB4BE !important; font-size: 13px;}
+[data-testid="stChatInputSubmitButton"] {
+    width: 32px !important; height: 32px !important; min-height: 32px !important;
+    flex: 0 0 32px !important;
+    background: linear-gradient(180deg, #0A84FF, var(--mx-blue)) !important; color: #fff !important;
+    border-radius: 11px !important;
+    display: flex !important; align-items: center !important; justify-content: center !important;
+    transition: background var(--t-base) var(--ease-out),
+                transform var(--t-fast) var(--ease-spring) !important;
+}
+[data-testid="stChatInputSubmitButton"]:hover {background: linear-gradient(180deg, #0A84FF, var(--mx-blue-deep)) !important;}
+[data-testid="stChatInputSubmitButton"]:active {transform: scale(.94);}
+[data-testid="stChatInputSubmitButton"]:disabled,
+[data-testid="stChatInputSubmitButton"][disabled] {
+    background: #EEF1F5 !important;
+}
+[data-testid="stChatInputSubmitButton"]:disabled svg,
+[data-testid="stChatInputSubmitButton"][disabled] svg {color: #A7AFBA !important; fill: #A7AFBA !important;}
+/* 图标换成参考图的纸飞机（Streamlit 原图标是向上箭头，用 mask 覆盖） */
+[data-testid="stChatInputSubmitButton"] svg {display: none !important;}
+[data-testid="stChatInputSubmitButton"]::after {
+    content: ""; width: 16px; height: 16px; flex: 0 0 16px;
+    background-color: #FFFFFF;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27%23000%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M22%202%2011%2013%27%2F%3E%3Cpath%20d%3D%27M22%202%2015%2022%2011%2013%202%209%2022%202z%27%2F%3E%3C%2Fsvg%3E") center / 16px 16px no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27%23000%27%20stroke-width%3D%272%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M22%202%2011%2013%27%2F%3E%3Cpath%20d%3D%27M22%202%2015%2022%2011%2013%202%209%2022%202z%27%2F%3E%3C%2Fsvg%3E") center / 16px 16px no-repeat;
+}
+[data-testid="stChatInputSubmitButton"]:disabled::after,
+[data-testid="stChatInputSubmitButton"][disabled]::after {background-color: #A7AFBA;}
+
+/* 设计稿右栏：连接状态 / 建议问题 / 输入工具行 */
+.suggest-title {
+    font-size: 11px; color: var(--mx-label-2); margin: 18px 0 8px;
+    font-weight: 600; letter-spacing: .01em;
+}
+div.st-key-chat_area [data-testid="stButton"] button {
+    justify-content: flex-start !important; text-align: left !important;
+    border: 1px solid var(--mx-separator) !important; border-radius: 10px !important;
+    background: rgba(255, 255, 255, .78) !important; color: #4B5058 !important;
+    font-size: 12px !important; padding: 8px 11px !important; min-height: 36px !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .02) !important;
+}
+div.st-key-chat_area [data-testid="stButton"] button > div {
+    width: 100% !important; justify-content: flex-start !important; gap: 8px !important;
+}
+div.st-key-chat_area [data-testid="stButton"] button [data-testid="stIconMaterial"] {
+    color: var(--mx-blue) !important; font-size: 15px !important; flex: 0 0 auto !important;
+}
+div.st-key-chat_area [data-testid="stButton"] button:hover {
+    border-color: rgba(0, 113, 227, .28) !important; background: #FFFFFF !important;
+}
+div.st-key-chat_area [data-testid="stButton"] button p {font-size: 12px !important;}
+/* 四条建议：无边框的轻行 + 图标胶囊，靠留白分组而不是靠四条横线。
+   之前拼成 iOS 分组列表，框线把整块切成一张小表格，白底上看着又灰又硬。 */
+div[class*="st-key-suggest_"] {margin: 0 !important;}
+div[class*="st-key-suggest_"] [data-testid="stButton"] {margin: 0 !important;}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button {
+    border: 1px solid transparent !important; border-radius: 10px !important;
+    background: transparent !important; box-shadow: none !important;
+    min-height: 40px !important; padding: 7px 10px !important;
+    transition: background-color .16s var(--ws-ease), border-color .16s var(--ws-ease),
+                transform .16s var(--ws-ease) !important;
+}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button:hover {
+    background: #F6F9FE !important; border-color: #E3EDFD !important;
+    transform: translateX(2px);
+}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button:active {transform: translateX(2px) scale(.995);}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button p {
+    font-size: 12px !important; color: #3C424B !important;
+}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button:hover p {color: #101215 !important;}
+/* 图标收进 22px 的浅蓝方胶囊：原来 chat_bubble_outline 在 15px 下就是个空心方块，
+   和复选框几乎分不出来 */
+div[class*="st-key-suggest_"] [data-testid="stButton"] button [data-testid="stIconMaterial"] {
+    width: 22px !important; height: 22px !important; flex: 0 0 22px !important;
+    display: inline-flex !important; align-items: center !important; justify-content: center !important;
+    border-radius: 6px !important; background: #EDF3FE !important; color: #2F6FEB !important;
+    font-size: 13px !important; margin: 0 2px 0 0 !important;
+}
+.suggest-title {margin: 16px 0 4px; padding: 0 10px; font-size: 10.5px; color: #8A9099;}
+div.st-key-chat_tools_bar {padding: 8px 18px 0;}
+.input-tools-hint {font-size: 10px; color:#B3B8C1; text-align: right;}
+
+div.st-key-chat_foot {padding: 7px 18px 12px; text-align: center;}
+.chat-foot-text {font-size: 10px; color:#A8AFB9; letter-spacing: .01em;}
+
+/* ==================================================================
+   右栏收口（对照 Apple HIG 的几条：一个强调色、图标单色线性、
+   发丝分隔线、控件不套边框、层级靠字号与灰度而不是靠底色）
+   ================================================================== */
+
+/* ---------- 面板切换：右上角的小分段，不再是整条灰药丸 ---------- */
+div.st-key-panel_switch {
+    /* 这层默认是纵向 flex，justify-content: flex-end 只会把它压到底部，
+       所以必须先摆成横向，右上角才真的靠右 */
+    display: flex; flex-direction: row; align-items: center;
+    justify-content: flex-end;
+    padding: 10px 16px 2px;
+}
+div.st-key-panel_switch [data-testid="stElementContainer"] {width: auto !important;}
+/* 详情面板下这一层多包了一个 wrapper，只靠父级 justify-content 推不到右边，
+   再给分段控件自己一个 margin-left:auto 兜底 */
+div.st-key-panel_switch > div,
+div.st-key-panel_switch [data-testid="stLayoutWrapper"] {display: flex; justify-content: flex-end;}
+div.st-key-panel_switch div[role="radiogroup"] {
+    display: inline-flex !important; width: auto !important;
+    margin-left: auto !important;
+    gap: 2px !important; padding: 2px !important;
+    background: #F2F3F5 !important; border: 0 !important; border-radius: 9px !important;
+}
+div.st-key-panel_switch button[data-variant="segmented_control"] {
+    min-height: 24px !important; height: 24px !important;
+    padding: 0 11px !important; border: 0 !important; border-radius: 7px !important;
+    background: transparent !important; box-shadow: none !important;
+    color: #6E737C !important;
+}
+div.st-key-panel_switch button[data-variant="segmented_control"] p {
+    font-size: 11.5px !important; font-weight: 500 !important; color: inherit !important;
+}
+div.st-key-panel_switch button[data-selected="true"] {
+    background: #FFFFFF !important;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .10) !important;
+}
+div.st-key-panel_switch button[data-selected="true"] p {
+    color: #1D1D1F !important; font-weight: 600 !important;
+}
+
+/* ---------- 标签页：窄列时横向滚动，不再把末一个标签从中间切断 ----------
+   tablist 自己虽然是 overflow:auto，但它的宽被内容撑到 433px（父级只有 399），
+   所以滚动条永远出不来，视觉上就是被主区右边沿硬切一刀。先把宽度收回来。 */
+div[role="tablist"] {width: 100% !important; max-width: 100% !important; overflow-x: auto !important;
+    scrollbar-width: none;}
+div[role="tablist"]::-webkit-scrollbar {height: 0; display: none;}
+div[role="tablist"] div[data-testid="stTab"] {white-space: nowrap; flex: 0 0 auto;}
+
+/* ---------- 助手抬头：一行身份 + 右侧无边框图标 ---------- */
+div.st-key-chat_head {padding: 6px 16px 10px; background: none; backdrop-filter: none;
+    -webkit-backdrop-filter: none; border-bottom: 0;}
+.chat-ava {width: 26px; height: 26px; flex: 0 0 26px;}
+.chat-name {font-size: 12.5px; font-weight: 620; letter-spacing: -.005em;}
+.chat-state {font-size: 10.5px; color: #8E949D;}
+div.st-key-chat_head button,
+div.st-key-chat_head div.st-key-hist_menu button[data-testid="stPopoverButton"] {
+    width: 28px !important; min-width: 28px !important; height: 28px !important;
+    min-height: 28px !important; padding: 0 !important;
+    border: 0 !important; background: transparent !important;
+    border-radius: 7px !important; color: #7C828B !important;
+    box-shadow: none !important;
+}
+div.st-key-chat_head button:hover,
+div.st-key-chat_head div.st-key-hist_menu button[data-testid="stPopoverButton"]:hover {
+    background: #F2F3F5 !important; color: #1D1D1F !important;
+}
+div.st-key-chat_head button [data-testid="stIconMaterial"] {font-size: 17px !important;}
+
+/* ---------- 模式切换：文字 tab + 一条下划线（Apple 的分段用在顶部就够了） ---------- */
+div.st-key-mode_bar {margin: 0 16px; padding: 0; border-bottom: 1px solid rgba(60, 60, 67, .10);}
+div.st-key-mode_bar [data-testid="stElementContainer"] {width: 100% !important;}
+div.st-key-mode_bar div[role="radiogroup"] {
+    display: flex !important; width: 100% !important;
+    justify-content: flex-start !important; gap: 22px !important;
+    padding: 0 !important; background: transparent !important;
+    border: 0 !important; border-radius: 0 !important;
+}
+div.st-key-mode_bar button[data-variant="segmented_control"] {
+    position: relative !important;
+    height: auto !important; min-height: 0 !important;
+    padding: 3px 0 9px !important;
+    background: transparent !important; border: 0 !important;
+    border-radius: 0 !important; box-shadow: none !important;
+    color: #6E737C !important;
+}
+div.st-key-mode_bar button[data-variant="segmented_control"] p {
+    font-size: 12.5px !important; font-weight: 500 !important; color: inherit !important;
+}
+div.st-key-mode_bar button[data-variant="segmented_control"]:hover p {color: #1D1D1F !important;}
+div.st-key-mode_bar button[data-selected="true"] p {
+    color: #1D1D1F !important; font-weight: 600 !important;
+}
+/* 选中指示条：用内阴影画在按钮自己的底边上，不会被容器那条发丝线盖住 */
+div.st-key-mode_bar button[data-selected="true"] {
+    box-shadow: inset 0 -2px 0 0 var(--mx-blue) !important;
+}
+
+/* ---------- 消息：助手用正文，用户才用气泡 ---------- */
+div.st-key-chat_area {padding: 10px 16px 8px;}
+.chat-list {gap: 22px;}
+.msg {gap: 9px;}
+.ava {width: 26px; height: 26px; flex: 0 0 26px;}
+.msg.assistant .ava {margin-top: 1px;}
+.ava.bot {font-size: 12px;}
+.ava.user {font-size: 10.5px;}
+.msg-body {max-width: 90%;}
+/* 助手回复要有自己的「方框」：纯文本直接铺在白底上，和下面的输入框、
+   上面的状态行糊成一片。改成白卡片 + 一圈发丝边，导语和正文才分得清谁是「一条消息」。 */
+.bubble {
+    background: #FFFFFF;
+    border: 1px solid rgba(60, 60, 67, .09);
+    border-radius: 12px;
+    padding: 9px 12px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+    font-size: 13px; line-height: 1.75; color: #2A2E35;
+}
+.msg.user .bubble {
+    background: #F1F2F5; border: 1px solid rgba(60, 60, 67, .06);
+    box-shadow: none;
+    border-radius: 12px; padding: 8px 12px; color: #1D1D1F;
+}
+/* 导语和正文的行距已由上面 .bubble p 的 margin 控制，这里不重复 */
+.msg.user .bubble p, .msg.user .bubble li, .msg.user .bubble strong {color: #1D1D1F;}
+.msg.user .bubble code {background: rgba(0, 0, 0, .06); color: #1D1D1F;}
+.bubble.error {
+    background: #FFF6F6; border: 1px solid #F7DEDE !important;
+    border-radius: 12px; padding: 9px 12px;
+}
+.msg-time {margin-top: 5px; padding: 0; font-size: 10px; color: #A6ACB4;}
+/* 用户问题已经靠右成气泡，再挂一个「你」的头像只是重复信息 */
+.msg.user .ava {display: none;}
+.msg.user .msg-body {max-width: 84%;}
+/* 引用 / 点赞这一行：只留图标，不要一圈描边方块（emoji 也换成单色符号）。
+   选择器带上 .st-key-chat_area —— 上面那条通用的「对话区按钮」规则权重更高，
+   不加深选择器这里会被它按回 36px 的描边方块。 */
+div.st-key-chat_area div[class*="st-key-cite_row_"] button {
+    min-height: 26px !important; height: 26px !important;
+    width: auto !important; padding: 0 5px !important;
+    border: 0 !important; background: transparent !important;
+    box-shadow: none !important; color: #9AA0A8 !important;
+}
+div.st-key-chat_area div[class*="st-key-cite_row_"] button:hover {
+    background: #F2F3F5 !important; color: #1D1D1F !important;
+}
+div.st-key-chat_area div[class*="st-key-cite_row_"] button [data-testid="stIconMaterial"] {font-size: 16px !important;}
+div.st-key-chat_area div[class*="st-key-cite_row_"] button p {font-size: 11.5px !important; color: #8E949D !important;}
+details.src-box {border-top: 1px solid rgba(60, 60, 67, .08); padding-top: 7px; margin-top: 9px;}
+
+/* ---------- 「你可以试试」：一行一个问题，chevron 单色，悬停才浮起底色 ---------- */
+.suggest-title {
+    font-size: 10.5px; font-weight: 600; color: #9AA0A8;
+    letter-spacing: .06em; margin: 22px 0 4px; padding: 0 8px;
+}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button {
+    border: 0 !important; border-radius: 8px !important;
+    background: transparent !important; box-shadow: none !important;
+    min-height: 34px !important; padding: 6px 8px !important;
+    transition: background-color .15s ease !important;
+}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button:hover {
+    background: #F5F6F8 !important; border: 0 !important; transform: none !important;
+}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button:active {transform: none !important;}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button p {
+    font-size: 12.5px !important; color: #3C424B !important;
+}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button [data-testid="stIconMaterial"] {
+    width: auto !important; height: auto !important; flex: 0 0 auto !important;
+    background: transparent !important; color: #BCC1C8 !important;
+    font-size: 16px !important; margin: 0 2px 0 0 !important;
+}
+div[class*="st-key-suggest_"] [data-testid="stButton"] button:hover [data-testid="stIconMaterial"] {
+    color: #7C828B !important;
+}
+/* 行与行之间一条发丝线：比四个孤立的按钮更容易读成一列 */
+div.st-key-chat_area div[data-testid="stElementContainer"][class*="st-key-suggest_"]
+    + div[data-testid="stElementContainer"][class*="st-key-suggest_"] {
+    border-top: 1px solid rgba(60, 60, 67, .07);
+}
+
+/* ---------- 输入区：引用开关 + 一句说明，同一行两端对齐 ---------- */
+div.st-key-chat_tools_bar {padding: 12px 16px 0;}
+div.st-key-chat_tools_bar [data-testid="stHorizontalBlock"] {align-items: center !important;}
+div.st-key-chat_tools_bar [data-testid="stCheckbox"] {gap: 6px !important;}
+div.st-key-chat_tools_bar [data-testid="stCheckbox"] label {gap: 7px !important;}
+div.st-key-chat_tools_bar [data-testid="stCheckbox"] label p,
+div.st-key-chat_tools_bar [data-testid="stCheckbox"] [data-testid="stMarkdownContainer"] p {
+    font-size: 11.5px !important; color: #6E737C !important;
+}
+.input-tools-hint {font-size: 11px; color: #5F656E; text-align: right; line-height: 1.4;}
+/* 开关打开态用强调色：默认的近黑实心块在一屏灰白里像「已锁定」 */
+div.st-key-chat_tools_bar [data-testid="stCheckbox"] label[data-selected="true"] > div:first-of-type {
+    background: var(--mx-blue) !important;
+}
+div.st-key-chat_input_wrap {padding: 8px 16px 0;}
+[data-testid="stChatInputSubmitButton"] {width: 30px !important; height: 30px !important;}
+
+/* 右栏「文档详情」面板：对齐设计稿 Source Details */
+div.st-key-chat_col [data-testid="stSegmentedControl"] {margin-bottom: 6px;}
+.detail-wrap {padding: 2px 4px 0;}
+.detail-empty {
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:8px; min-height:58vh; color:#5F656E; text-align:center;
+}
+.detail-empty b {font-size:13px; color:#1D1D1F;}
+.detail-empty span {font-size:11px;}
+.detail-empty-ic {
+    /* 空态不需要一块淡紫，和右栏其它图标一样用中性灰 */
+    width:44px; height:44px; border-radius:12px; background:#F2F3F5; color:#8E949D;
+    display:flex; align-items:center; justify-content:center; font-size:20px;
+}
+.detail-head {
+    display:flex; align-items:center; gap:10px; padding:2px 2px 12px;
+    border-bottom:1px solid #EDEFF2;
+}
+.detail-docico {
+    width:34px; height:34px; border-radius:8px; flex:0 0 34px;
+    display:flex; align-items:center; justify-content:center;
+    font-size:9px; font-weight:700; background:#F0F1F4; color:#667085;
+}
+.detail-docico.pdf {background:#FEF0F0; color:#D92D20;}
+.detail-docico.word {background:#EEF2FF; color:#3538CD;}
+.detail-docico.sheet {background:#ECFDF3; color:#067647;}
+.detail-docico.image {background:#FDF2FA; color:#C11574;}
+.detail-idtxt {flex:1; min-width:0;}
+.detail-name {font-size:13px; font-weight:650; color:#1D2025; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.detail-domain {font-size:10.5px; color:#98A0AC; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.detail-badge {
+    font-size:10px; font-weight:600; padding:3px 9px; border-radius:999px; flex:0 0 auto;
+}
+.detail-badge.ok {background:#ECFDF3; color:#067647;}
+.detail-badge.warn {background:#FFFAEB; color:#B54708;}
+.detail-metrics {display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:14px 0;}
+.detail-metrics .dm {
+    background:#FAFBFC; border:1px solid #EDEFF2; border-radius:10px; padding:9px 10px;
+    display:flex; flex-direction:column; gap:3px;
+}
+.detail-metrics .dm span {font-size:10px; color:#98A0AC;}
+.detail-metrics .dm b {font-size:16px; font-weight:700; color:#1D2025; line-height:1.2;}
+.detail-metrics .dm i {font-size:9.5px; color:#B3B8C1; font-style:normal;}
+.detail-fields {display:flex; flex-direction:column; gap:0; margin:4px 0 14px;}
+.detail-fields .df {
+    display:flex; justify-content:space-between; gap:12px; align-items:center;
+    padding:7px 2px; border-bottom:1px solid #F3F4F6; font-size:11px;
+}
+.detail-fields .df span {color:#98A0AC; flex:0 0 auto;}
+.detail-fields .df b {color:#4B5058; font-weight:500; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.detail-bars {display:flex; flex-direction:column; gap:12px; margin:4px 0 16px;}
+.detail-bars .db-top {display:flex; justify-content:space-between; font-size:10.5px; color:#8D939D; margin-bottom:5px;}
+.detail-bars .db-top b {color:#4B5058; font-weight:650;}
+.db-track {height:7px; border-radius:999px; background:#EEF0F3; overflow:hidden;}
+.db-track i {display:block; height:100%; border-radius:999px; background:#2F6FEB;}
+.db-track i.ok {background:#12B76A;}
+.db-track i.warn {background:#F79009;}
+.detail-section-title {font-size:11px; font-weight:600; color:#4B5058; margin:12px 0 7px;}
+.detail-tags {display:flex; flex-wrap:wrap; gap:5px;}
+.detail-tag {
+    font-size:10px; padding:3px 8px; border-radius:6px;
+    background:#F0F1F4; color:#667085; font-weight:500;
+}
+.detail-tag.muted {background:transparent; color:#B3B8C1; font-weight:400;}
+.detail-activity {display:flex; flex-direction:column; gap:1px;}
+.detail-activity .da {
+    display:flex; align-items:flex-start; gap:7px; padding:6px 2px;
+    border-bottom:1px solid #F3F4F6; font-size:10.5px;
+}
+.detail-activity .da > i {margin-top:4px;}
+.detail-activity .da > div {flex:1; min-width:0; display:flex; flex-direction:column; gap:2px;}
+.detail-activity .da b {font-size:10.5px; color:#4B5058; font-weight:600;}
+.detail-activity .da span {font-size:10px; color:#98A0AC; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.detail-activity .da time {font-size:9.5px; color:#B3B8C1; flex:0 0 auto;}
+.detail-activity .da.muted {color:#B3B8C1; border:none;}
+.detail-actions {margin-top:14px;}
+
+/* 进度条 / 提示 */
+[data-testid="stProgress"] {padding: 2px 0;}
+[data-testid="stProgress"] [role="progressbar"] {background:#EEF0F3 !important; border-radius:999px; overflow:hidden;}
+[data-testid="stProgress"] [role="progressbar"] > div {background:#26292E !important; border-radius:999px;}
+
+/* Popover 面板 */
+div[data-testid="stPopoverBody"] {
+    border: 1px solid #E7E9ED; border-radius: 14px; background:#fff;
+    box-shadow: 0 16px 40px rgba(15,23,42,.14);
+    padding: 14px; min-width: 250px;
+    /* 侧栏的「知识库」「筛选与状态」弹层比一屏还高，没有上限时底部按钮
+       会被窗口裁掉；58vh 能保证弹层在任何触发器位置都落在视口内，内部可滚。 */
+    max-height: min(58vh, 560px); overflow-y: auto;
+    overscroll-behavior: contain;
+}
+/* 弹层里的类型/标签子项：去掉每个按钮的描边，改成和侧栏一致的透明行，
+   计数推到右端，不再粘在文字后面。 */
+:is(div[data-testid="stPopoverBody"], div.st-key-nav_col) [class*="st-key-navsub_"] button {
+    justify-content: flex-start !important;
+    border: 1px solid transparent !important;
+    background: transparent !important; box-shadow: none !important;
+    color: #3C424B !important;
+}
+/* 从 button 到段落中间隔着四层收缩容器，必须逐层撑满，
+   否则段落只有文字那么宽，space-between 推不动伪元素，计数会贴在右边框上。 */
+:is(div[data-testid="stPopoverBody"], div.st-key-nav_col) [class*="st-key-navsub_"] button > div {
+    width: 100% !important; justify-content: flex-start !important;
+}
+:is(div[data-testid="stPopoverBody"], div.st-key-nav_col) [class*="st-key-navsub_"] button > div > span,
+:is(div[data-testid="stPopoverBody"], div.st-key-nav_col) [class*="st-key-navsub_"] button > div > span > span {
+    width: 100% !important; display: flex !important;
+    justify-content: flex-start !important;
+}
+:is(div[data-testid="stPopoverBody"], div.st-key-nav_col) [class*="st-key-navsub_"] button [data-testid="stMarkdownContainer"] {
+    width: 100% !important; display: block !important;
+}
+:is(div[data-testid="stPopoverBody"], div.st-key-nav_col) [class*="st-key-navsub_"] button p {
+    display: flex !important; width: 100% !important;
+    justify-content: flex-start !important; align-items: center !important;
+    font-size: 12px !important; color: inherit !important;
+}
+:is(div[data-testid="stPopoverBody"], div.st-key-nav_col) [class*="st-key-navsub_"] button p::after {
+    margin-left: auto !important;
+    font-size: 11px !important; font-weight: 500 !important; color: #98A0AC !important;
+}
+:is(div[data-testid="stPopoverBody"], div.st-key-nav_col) [class*="st-key-navsub_"] button:hover {
+    background: #F4F6F9 !important; border-color: transparent !important;
+}
+/* 类型行搬到侧栏常显后，必须看得出当前筛的是哪一类 */
+div.st-key-nav_col [class*="st-key-navsub_"] button[kind="primary"] {
+    background: rgba(10, 102, 214, .10) !important;
+    border-color: transparent !important;
+}
+div.st-key-nav_col [class*="st-key-navsub_"] button[kind="primary"] p {
+    color: #0A66D6 !important; font-weight: 600 !important;
+}
+/* 弹层里不需要侧栏那两级缩进竖线，否则每一行左边都挂着一根孤立的短线 */
+div[data-testid="stPopoverBody"] [class*="st-key-navsub_"]::before,
+div[data-testid="stPopoverBody"] [class*="st-key-navsub_"]::after {display: none !important;}
+div[data-testid="stPopoverBody"] [class*="st-key-navsub_"] {padding-left: 0 !important;}
+/* 侧栏里的类型行：紧贴上一项，缩进对齐到「知识库文件」的文字起点 */
+div.st-key-nav_col div[class*="st-key-navsub_"] {padding-left: 0 !important;}
+div.st-key-nav_col [class*="st-key-navsub_"] button {
+    height: 28px !important;
+    padding-left: 26px !important;
+}
+div[data-testid="stPopoverBody"] p, div[data-testid="stPopoverBody"] label {font-size: 11.5px !important;}
+div[data-testid="stPopoverBody"] [data-testid="stSliderTickBarMin"],
+div[data-testid="stPopoverBody"] [data-testid="stSliderTickBarMax"] {font-size: 9px !important; color:#A3A9B3 !important;}
+/* ==================================================================
+   知识库卡片（侧栏「默认知识库」弹层）· 按 HIG 重排
+   旧版是「灰字说明 + 四个等宽字段 + 三条长横线」：看不出哪段是查看、
+   哪段是修改，两个大按钮（创建 / 保存）又同时在抢注意力。
+   新版：卡头用 eyebrow / 库名 / 统计做三级层级，正文拆成切换、新建、
+   重命名、删除四段，每段一条内缩发丝线；控件统一 38px 高、10px 圆角
+   （与卡片 18px 同心）；全卡只留一个主操作，删除改用红色警示角色。
+   ================================================================== */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) {
+    box-sizing: border-box;
+    /* 收窄到侧栏宽度附近：原来 340px 会探出侧栏一大截压住文档列表，
+       看着像半张卡飘在界面中间。现在基本落在侧栏这一列里。 */
+    width: 252px; min-width: 252px;
+    padding: 0 !important;
+    border: 1px solid rgba(60, 60, 67, .09);
+    border-radius: 16px;
+    background: rgba(252, 252, 253, .97);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    backdrop-filter: saturate(180%) blur(24px);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .05),
+                0 12px 32px rgba(15, 23, 42, .14);
+    /* 高度也收一档：原来会长到贴着屏幕底边，末尾的「删除」几乎看不见 */
+    max-height: min(52vh, 420px) !important;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+/* 标记只用来定位这张卡，不占位 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div[data-testid="stElementContainer"]:has(.kb-card-mark) {
+    display: none !important;
+}
+/* 卡内不再沿用 1rem 的默认竖向间距，节奏交给各段 padding */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div[data-testid="stVerticalBlock"] {gap: 0 !important;}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stHtml"] {padding: 0;}
+
+/* 卡头：eyebrow → 库名 → 统计，字号 / 字重 / 颜色三级递进 */
+.kb-card-head {padding: 12px 14px 8px;}
+.kb-card-eyebrow {
+    font-size: 10.5px; font-weight: 600; color: #6E747E;
+    letter-spacing: .04em; line-height: 1.3;
+}
+.kb-card-title {
+    margin-top: 2px; font-size: 15.5px; font-weight: 650; color: #1D1D1F;
+    letter-spacing: -.02em; line-height: 1.3; overflow-wrap: anywhere;
+}
+.kb-card-meta {margin-top: 1px; font-size: 11.5px; color: #6B7178; line-height: 1.4;}
+
+/* 四个分组：一条内缩发丝线代替旧的三条长横线，边界清楚又不切碎卡片 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div[class*="st-key-kb_sec_"] {
+    padding: 9px 14px 10px !important;
+    border-top: 0 !important;
+    background-image: linear-gradient(rgba(60, 60, 67, .085), rgba(60, 60, 67, .085));
+    background-repeat: no-repeat;
+    background-position: top center;
+    background-size: calc(100% - 28px) 1px;
+    gap: 7px !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div[class*="st-key-kb_sec_"] div[data-testid="stVerticalBlock"] {
+    gap: 7px !important;
+}
+.kb-sec-title {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11px; font-weight: 600; color: #6E747E;
+    letter-spacing: .02em; line-height: 1.4;
+}
+.kb-sec-title--danger {color: #B4342A;}
+.kb-sec-note {font-size: 12px; color: #6E747E; line-height: 1.5;}
+
+/* 输入控件：白底 + 发丝描边 + 10px 圆角；聚焦给 3px 蓝色光环（焦点可见）。
+   Streamlit 1.67 的文本域是 stTextInputRootElement，下拉/多选换成了
+   react-aria 的 [role="group"]，旧的 baseweb 选择器已经选不中了。 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stTextInputRootElement"],
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stSelectbox"] [role="group"],
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stMultiSelect"] [role="group"] {
+    min-height: 38px !important;
+    border-radius: 10px !important;
+    border: 1px solid rgba(60, 60, 67, .14) !important;
+    background: #FFFFFF !important;
+    box-shadow: 0 1px 1px rgba(15, 23, 42, .03) !important;
+    font-size: 13px !important; color: #1D1D1F !important;
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+/* hover 只提一档描边，不改底色，避免和聚焦态混在一起 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stTextInputRootElement"]:hover,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stSelectbox"] [role="group"]:hover,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stMultiSelect"] [role="group"]:hover {
+    border-color: rgba(60, 60, 67, .22) !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stTextInputRootElement"]:focus-within,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stSelectbox"] [role="group"]:focus-within,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stMultiSelect"] [role="group"]:focus-within {
+    border-color: var(--mx-blue) !important;
+    box-shadow: 0 0 0 3px rgba(0, 113, 227, .16) !important;
+    outline: none !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stTextInputRootElement"] input,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stSelectbox"] [role="group"] input,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stMultiSelect"] [role="group"] input {
+    font-size: 13px !important; color: #1D1D1F !important;
+    background: transparent !important; padding: 0 11px !important;
+    box-shadow: none !important; border: 0 !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stTextInputRootElement"] input::placeholder,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stSelectbox"] [role="group"] input::placeholder {
+    color: #A1A1A6 !important; opacity: 1;
+}
+/* 下拉右侧的箭头 / 多选右侧的清空按钮：透明无描边，别让一个下拉看起来像两个拼接控件。
+   只选直接的子按钮，标签里的删除 × 由下面的 chip 规则单独控制。 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stSelectbox"] [role="group"] > button,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stMultiSelect"] [role="group"] > button {
+    background: transparent !important;
+    border: 0 !important; box-shadow: none !important;
+    width: 28px !important; min-width: 28px !important;
+    height: 28px !important; min-height: 28px !important;
+    color: #8A9099 !important;
+}
+/* 多选标签：改掉主题的近黑色块，换成浅灰 chip + 深灰文字（HIG 的「不要用大色块压住内容」） */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stMultiSelect"] [data-tag] {
+    min-height: 24px !important;
+    padding: 1px 3px 1px 8px !important;
+    border-radius: 7px !important;
+    border: 1px solid rgba(60, 60, 67, .08) !important;
+    background: #F0F1F4 !important;
+    color: #2C3037 !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stMultiSelect"] [data-tag] span {
+    font-size: 12px !important; color: #2C3037 !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stMultiSelect"] [data-tag] button {
+    width: 18px !important; min-width: 18px !important;
+    height: 18px !important; min-height: 18px !important;
+    border-radius: 5px !important;
+    background: transparent !important; border: 0 !important;
+    color: #7A8089 !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stMultiSelect"] [data-tag] button:hover {
+    background: rgba(60, 60, 67, .10) !important;
+    color: #1D1D1F !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div[data-baseweb="tag"] {
+    min-height: 24px; border-radius: 7px !important;
+    background: #F0F1F4 !important; font-size: 11.5px !important;
+}
+
+/* 按钮：统一 40px 高 + 10px 圆角（与输入框同高，改名行才对得齐）；动效只走颜色与 0.985 的按压 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button {
+    min-height: 40px !important;
+    border-radius: 10px !important;
+    font-size: 13px !important; font-weight: 550 !important;
+    transition: background-color 160ms ease, border-color 160ms ease,
+                box-shadow 160ms ease, transform 120ms ease !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button:active {
+    transform: scale(.985);
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button p {
+    font-size: 13px !important; font-weight: 550 !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button:focus-visible {
+    outline: none !important;
+    box-shadow: 0 0 0 3px rgba(0, 113, 227, .30) !important;
+}
+/* 主操作：全卡唯一一处实心蓝 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button[data-testid="stBaseButton-primary"] {
+    background: linear-gradient(180deg, #0A7BEA, #0068D6) !important;
+    border: 1px solid #0064CE !important;
+    box-shadow: 0 1px 2px rgba(0, 66, 133, .25),
+                inset 0 1px 0 rgba(255, 255, 255, .14) !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button[data-testid="stBaseButton-primary"]:hover {
+    background: linear-gradient(180deg, #0A80F0, #0060CC) !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button[data-testid="stBaseButton-primary"] p,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button[data-testid="stBaseButton-primary"] [data-testid="stIconMaterial"] {
+    color: #FFFFFF !important;
+}
+/* 次级按钮：白底描边，和主操作拉开一档 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button[data-testid="stBaseButton-secondary"] {
+    background: #FFFFFF !important;
+    border: 1px solid rgba(60, 60, 67, .14) !important;
+    box-shadow: 0 1px 1px rgba(15, 23, 42, .03) !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button[data-testid="stBaseButton-secondary"]:hover {
+    background: #F4F6F9 !important;
+    border-color: rgba(60, 60, 67, .20) !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button[data-testid="stBaseButton-secondary"] p {
+    color: #1D1D1F !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stButton"] button[data-testid="stBaseButton-secondary"] [data-testid="stIconMaterial"] {
+    color: #5C626B !important;
+}
+/* 删除：红色警示角色，不与主按钮抢；确认前保持禁用灰 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_delete button {
+    background: #FFF3F2 !important;
+    border: 1px solid #F0C6C1 !important;
+    box-shadow: none !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_delete button p,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_delete button [data-testid="stIconMaterial"] {
+    color: #B3261E !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_delete button:hover {
+    background: #FFE8E5 !important;
+    border-color: #E3A79F !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_delete button:disabled {
+    background: #FAFAFB !important;
+    border-color: rgba(60, 60, 67, .10) !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_delete button:disabled p,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_delete button:disabled [data-testid="stIconMaterial"] {
+    color: #B6BBC3 !important;
+}
+
+/* 删除区：折叠成一条红色文字行，展开后才出现说明 / 勾选 / 按钮。
+   卡片因此矮了一百多像素，常规态与联合检索态都能一屏放完。 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] {
+    border: 0 !important; background: transparent !important;
+    box-shadow: none !important; margin: 0 !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] details {
+    border: 0 !important; border-radius: 0 !important;
+    background: transparent !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] summary {
+    min-height: 30px; padding: 0 !important; margin: 0 !important;
+    list-style: none; cursor: pointer;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] summary p {
+    font-size: 11px !important; font-weight: 600 !important; color: #B4342A !important;
+    letter-spacing: .02em;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] summary:hover p {
+    color: #93261F !important;
+}
+/* 折叠行不做整条灰底：一开一合都保持「一行文字 + 右侧箭头」的轻量读法 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] summary:hover,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] details[open] summary {
+    background: transparent !important;
+}
+/* 展开箭头：不用 Material 字形（小尺寸下右侧会被字宽裁掉），
+   改画一枚 7px 的 iOS 式折角，展开时翻 90°，位置固定在行尾。 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] summary > span {
+    flex: 1 1 auto; min-width: 0; display: flex !important; align-items: center;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] summary > span > div {
+    flex: 1 1 auto;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] summary [data-testid="stIconMaterial"] {
+    display: none !important;
+}
+/* 字形隐藏后，包着它的那层 16px 图标槽还占着位置，会把文字推右 24px；
+   一起收掉，删除行才和其它分组标题左对齐。 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] summary > span > span:first-child {
+    display: none !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] summary::after {
+    content: ""; flex: 0 0 auto; margin-left: 8px;
+    width: 7px; height: 7px;
+    border-right: 1.5px solid #C4756B;
+    border-bottom: 1.5px solid #C4756B;
+    transform: rotate(-45deg);
+    transition: transform 160ms ease;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] details[open] summary::after {
+    transform: rotate(45deg);
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger {
+    padding-bottom: 9px !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] details > div {
+    padding: 3px 0 0 !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) div.st-key-kb_sec_danger [data-testid="stExpander"] details > div div[data-testid="stVerticalBlock"] {
+    gap: 6px !important;
+}
+
+/* 开关 / 勾选 / 说明文字：统一到 12.5px，说明压到 11.5px 二级灰 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stCheckbox"] label p,
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stCheckbox"] [data-testid="stMarkdownContainer"] p {
+    font-size: 12.5px !important; font-weight: 450 !important; color: #3C424B !important;
+}
+/* 打开态用强调蓝：主题的近黑块在一屏灰白里像「已锁定」，也和卡片的主按钮对不上 */
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stCheckbox"] label[data-selected="true"] > div:first-of-type {
+    background: var(--mx-blue) !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stCheckbox"] {padding: 0;}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stCaptionContainer"] p {
+    font-size: 11.5px !important; color: #8A9099 !important; line-height: 1.5 !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stTooltipIcon"] svg {
+    width: 14px !important; height: 14px !important; color: #B0B5BD !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stWidgetLabel"] p {
+    font-size: 12px !important; color: #6E747E !important;
+}
+div[data-testid="stPopoverBody"]:has(.kb-card-mark) [data-testid="stHorizontalBlock"] {gap: 8px !important;}
+@media (prefers-reduced-motion: reduce) {
+    div[data-testid="stPopoverBody"]:has(.kb-card-mark) button,
+    div[data-testid="stPopoverBody"]:has(.kb-card-mark) div[data-baseweb="input"],
+    div[data-testid="stPopoverBody"]:has(.kb-card-mark) div[data-baseweb="select"] > div {
+        transition: none !important;
+    }
+}
+
+/* 工具面板条目多，超出就自己滚，别顶到屏幕外 */
+div[data-testid="stPopoverBody"]:has(.st-key-tool_panel) {max-height: 72vh; overflow-y: auto;}
+div.st-key-tool_panel div[data-testid="stHorizontalBlock"] {gap: 6px;}
+div.st-key-tool_panel div[data-testid="stHorizontalBlock"] p {font-size: 11px !important;}
+div.st-key-tool_panel button {
+    min-height: 26px !important; height: 26px !important;
+    font-size: 11px !important; padding: 0 8px !important;
+}
+div.st-key-tool_panel [data-testid="stCheckbox"] label p {font-size: 10.5px !important; color:#6E747E !important;}
+div.st-key-tool_panel [data-testid="stElementContainer"] {gap: 0;}
+
+/* ==================================================================
+   工具与权限：一行一个工具，发丝线分隔，按钮 24px 贴右
+   （原来是 [1, 0.3] 两列 + 拉满宽的按钮：名字和按钮中间空一大段，
+     一屏看完像一列孤零零的「停用」按钮，工具名反而看不清）
+   ================================================================== */
+.tool-cap {font-size: 11px; color: #8E949D; line-height: 1.6; margin: 0 0 6px;}
+.tool-cap b {color: #1D1D1F; font-weight: 650;}
+.tool-cap span {display: block;}
+.tool-name {
+    display: flex; align-items: center; gap: 7px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px; color: #1D1D1F; letter-spacing: -.01em;
+    padding: 7px 0;
+}
+.tool-name em {
+    font-style: normal; font-family: var(--font-sans, inherit);
+    font-size: 10.5px; color: #8E949D; letter-spacing: 0;
+    border: 1px solid rgba(60, 60, 67, .12); border-radius: 5px; padding: 0 5px;
+    line-height: 16px;
+}
+div[class*="st-key-tool_row_"] {
+    border-bottom: 1px solid rgba(60, 60, 67, .07);
+}
+div[class*="st-key-tool_row_"] [data-testid="stHorizontalBlock"] {gap: 8px; align-items: center;}
+div[class*="st-key-tool_row_"] [data-testid="stColumn"]:last-child {
+    display: flex; justify-content: flex-end;
+}
+div[class*="st-key-tool_row_"] button {
+    min-height: 24px !important; height: 24px !important;
+    padding: 0 10px !important; font-size: 11px !important;
+    border-radius: 7px !important;
+    border: 1px solid rgba(60, 60, 67, .14) !important;
+    background: #FFFFFF !important; color: #3A3F47 !important;
+    box-shadow: none !important; white-space: nowrap;
+}
+div[class*="st-key-tool_row_"] button:hover {
+    background: #F5F6F8 !important; border-color: rgba(60, 60, 67, .22) !important;
+}
+div.st-key-tool_panel .sec {
+    margin: 14px 0 2px; font-size: 11px; font-weight: 600;
+    color: #6E737C; letter-spacing: .02em;
+    display: flex; align-items: center; gap: 6px;
+}
+div.st-key-tool_panel .sec i {
+    font-style: normal; font-weight: 400; font-size: 10px; color: #A6ACB4;
+}
+div.st-key-tool_panel .sec:first-of-type {margin-top: 4px;}
+div.st-key-tool_panel [data-testid="stCheckbox"] {margin: 0 0 2px;}
+/* 工作流条：和模式 tab、对话区用同一条左沿（16px） */
+div.st-key-wf_bar {padding: 4px 16px 0;}
+/* 工作流空态：标题 → 说明 → 唯一一个主操作，三级信息用留白分开
+   （HIG §7.1 按重要性排序、用留白分组；§9.1 每个视图只保留一个突出按钮，
+     且 Primary 只给非破坏性动作；文字对比度要 ≥ 4.5:1，所以说明色从
+     #8E949D 提到 #5F656E） */
+.wf-empty {margin: 8px 0 14px;}
+.wf-empty b {display: block; font-size: 13px; font-weight: 600; color: #1D1D1F; margin-bottom: 6px;}
+.wf-empty span {font-size: 12px; color: #5F656E; line-height: 1.65; letter-spacing: .01em;}
+/* 主按钮用强调蓝，而不是主题里那个近黑的 primaryColor；
+   36px 高、内容宽度，命中区比 24px 的次级按钮更明确 */
+div.st-key-wf_create_empty button {
+    height: 36px !important; min-height: 36px !important;
+    padding: 0 14px !important; border-radius: 10px !important;
+    background: var(--mx-blue) !important; border: 0 !important;
+    color: #FFFFFF !important; font-size: 12.5px !important; font-weight: 600 !important;
+    box-shadow: 0 1px 2px rgba(0, 113, 227, .24) !important;
+}
+div.st-key-wf_create_empty button:hover {background: #0066CC !important;}
+div.st-key-wf_create_empty button p {color: #FFFFFF !important; font-size: 12.5px !important;}
+div.st-key-wf_create_empty button [data-testid="stIconMaterial"] {color: #FFFFFF !important; font-size: 15px !important;}
+
+/* ---------------- 技能 / Agent ---------------- */
+/* 模式切换的尺寸/内外边距统一放在上面的「右栏收口」里，这里不再重复定义
+   （重复的两套 !important 会按选择器权重打架，把 tab 又压回 26px 的药丸） */
+div.st-key-skill_bar {padding: 4px 18px 0;}
+/* 技能胶囊：一行 4 个、放不下自动换行，两行都撑满不留空格子。
+   命中区从 23px 提到 30px、间距 5→8px（HIG §8.3：控件间距与尺寸同样重要，
+   带边框元素约 12pt、无边框约 24pt；桌面端控件基准 28×28）。
+   文字 #3A4048 对白底 9.4:1，选中态 #0B5FD0 对 #EAF2FE 5.6:1，都过 4.5:1。 */
+div.st-key-skill_bar div[role="radiogroup"] {
+    display: flex !important; flex-wrap: wrap !important;
+    gap: 8px !important;
+    background: transparent !important; border: 0 !important; border-radius: 0 !important;
+    padding: 0 !important; overflow: visible !important;
+}
+div.st-key-skill_bar div[role="radiogroup"]::-webkit-scrollbar {display: none;}
+div.st-key-skill_bar div[role="radiogroup"] button {
+    font-size: 11.5px !important; min-height: 30px !important; height: 30px !important;
+    /* 25% - 6px：四个一行正好占满，剩下三个时 grow 把第二行拉齐 */
+    flex: 1 1 calc(25% - 6px) !important;
+    padding: 0 8px !important; border-radius: 999px !important;
+    /* 默认就是灰底药丸，八个并排像一排按钮标签；改成白底细描边，选中才上色 */
+    background: #FFFFFF !important;
+    border: 1px solid rgba(60, 60, 67, .14) !important;
+    color: #3A4048 !important; box-shadow: none !important;
+    justify-content: center !important; overflow: hidden !important;
+}
+div.st-key-skill_bar div[role="radiogroup"] button p {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+div.st-key-skill_bar div[role="radiogroup"] button:hover {
+    background: #F7F8FA !important; border-color: rgba(60, 60, 67, .20) !important;
+}
+div.st-key-skill_bar div[role="radiogroup"] button[data-selected="true"] {
+    background: #EAF2FE !important; border-color: #CFE0FB !important;
+}
+div.st-key-skill_bar div[role="radiogroup"] button[data-selected="true"] p {
+    color: #0B5FD0 !important; font-weight: 600 !important;
+}
+div.st-key-skill_docs {padding: 4px 18px 0;}
+div.st-key-skill_docs label p {font-size: 10.5px !important; color:#8D939D !important;}
+/* 矮屏（高度低于 660px）时把技能说明藏掉，否则「技能栏 + 文档选择 + 按钮」
+   会把底部提示顶出可视区，而页面本身是不滚动的 */
+@media (max-height: 660px) {
+    div.st-key-skill_docs [data-testid="stCaptionContainer"] {display: none;}
+    div[data-testid="stLayoutWrapper"]:has(> div.st-key-chat_area) {min-height: 120px;}
+    /* 窗口太矮时三栏塞不下，主区域（main[data-testid=stMain]）本来就可滚，
+       这里只保证它别被 flex 压扁 */
+    main[data-testid="stMain"] {overflow-y: auto !important;}
+}
+
+/* Agent 的工具调用轨迹 */
+.agent-trace {display:flex; flex-direction:column; gap:4px; margin:0 0 8px 40px;}
+.at-row {display:flex; align-items:center; gap:6px; font-size:11px; color:#8A9099; min-width:0;}
+.at-row b {font-weight:600; color:#3B4048;}
+.at-row .at-tag {font-size:10px; line-height:16px; padding:0 6px; border-radius:4px;
+    background:#F1F3F7; color:#7C828C; flex:0 0 auto;}
+.at-row .at-tag.ok {background:#E9F6EE; color:#2F8A5B;}
+.at-row .at-tag.err {background:#FDECEC; color:#C1444A;}
+.at-row .at-ms {color:#AEB4BE; flex:0 0 auto;}
+.at-row .at-desc {color:#9AA1AC; overflow:hidden; text-overflow:ellipsis;
+    white-space:nowrap; min-width:0;}
+
+/* 生成的文件 */
+.artifacts {margin:8px 0 2px 40px; display:flex; flex-direction:column; gap:5px;}
+.art-title {font-size:10.5px; color:#9AA1AC; letter-spacing:.02em;}
+
+/* ============ 切换动效：Apple HIG 缓动 ============
+   规律先写在这里，具体实现只有一处：assets/motion/apple-motion.css，
+   由 src/ui_motion.py 在 CUSTOM_CSS 之后注入。
+   本段只保留全站共用的曲线 / 时长 token，给涟漪、卡片、导航这些
+   非「视图切换」的动效取用，避免两处各存一份数值。
+
+   曲线：标准 cubic-bezier(.25, .1, .25, 1)
+        强调 cubic-bezier(.2, 0, 0, 1)
+   时长：微交互 160ms（150–200）／标准切换 280ms（250–300）／版式变化 300ms
+        硬上限 500ms，超了就有「迟钝感」。
+   全部动效遵循 prefers-reduced-motion，尊重系统「减弱动态效果」。 */
+:root {
+    --ease-out: cubic-bezier(.2, 0, 0, 1);         /* 强调型：界面切换、面板 */
+    --ease-inout: cubic-bezier(.25, .1, .25, 1);   /* 标准型：颜色 / 悬停补间 */
+    --ease-spring: cubic-bezier(.34, 1.4, .64, 1); /* 轻微回弹，仅用于按压 */
+    --t-fast: .16s;
+    --t-base: .28s;
+    --t-panel: .3s;
+}
+@keyframes mx-fade-in {from {opacity: 0;} to {opacity: 1;}}
+/* 按压涟漪：只在 :active 期间存在，松手后由 rerun 接住新状态，不会留下残影 */
+@keyframes mx-tap-ripple {
+    from {opacity: .42; transform: translate(-50%, -50%) scale(.25);}
+    to   {opacity: 0; transform: translate(-50%, -50%) scale(2.8);}
+}
+
+/* --- 分段控件：胶囊滑动 + 选中态补间 ---
+   Streamlit 把 data-selected 直接写在 button 上，节点被保留，
+   所以给 button 自身加 transition 即可在选项间平滑过渡。 */
+/* iOS 分段控件：整条轨道是系统 fill，选中项是浮起来的白色胶囊。
+   注意选择器必须只认 .st-key-panel_switch —— 原来写成 div.st-key-chat_col 会把
+   右栏里所有 radiogroup（模式 tab、技能胶囊）一起套进灰轨道 + 白胶囊，
+   模式 tab 上就多出一个椭圆选中块，技能胶囊也不再是白底细边。 */
+div.st-key-panel_switch [role="radiogroup"] {
+    background: #F2F3F5 !important;
+    border: 1px solid rgba(60, 60, 67, .04) !important;
+    border-radius: 9px !important;
+    padding: 2px !important;
+    gap: 2px !important;
+}
+div.st-key-panel_switch [role="radiogroup"] button[data-variant="segmented_control"] {
+    border: 0 !important;
+    border-radius: 7px !important;
+    background: transparent !important;
+    color: var(--mx-label-2) !important;
+    transition: background-color var(--t-base) var(--ease-out),
+                color var(--t-base) var(--ease-out),
+                box-shadow var(--t-base) var(--ease-out) !important;
+}
+div.st-key-panel_switch [role="radiogroup"] button[data-selected="true"] {
+    background: #FFFFFF !important;
+    color: var(--mx-label) !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .10), 0 0 0 .5px rgba(0, 0, 0, .04) !important;
+}
+/* 分段控件里的文字切换不闪烁 */
+div.st-key-panel_switch [role="radiogroup"] button p {
+    transition: color var(--t-base) var(--ease-out);
+}
+
+/* --- 主区文件类型 Tab：选中态与数字胶囊补间 --- */
+div.st-key-lib_col [data-testid="stHorizontalBlock"] button {
+    transition: background-color var(--t-base) var(--ease-out),
+                color var(--t-base) var(--ease-out),
+                border-color var(--t-base) var(--ease-out),
+                box-shadow var(--t-base) var(--ease-out) !important;
+}
+
+/* --- 导航按钮：按压回弹（不做位移，整栏一起晃会显得毛躁） --- */
+[class*="st-key-nav_"] button,
+div.st-key-nav_col button[data-testid="stPopoverButton"] {
+    transition: background-color var(--t-base) var(--ease-out),
+                color var(--t-base) var(--ease-out),
+                transform var(--t-fast) var(--ease-spring) !important;
+}
+[class*="st-key-nav_"] button:active {transform: scale(.985) !important;}
+/* 分段/建议/导航：按下瞬间给一圈轻量涟漪，点击反馈不等 rerun */
+[class*="st-key-nav_"] button,
+div.st-key-chat_col [role="radiogroup"] button,
+div.st-key-mode_bar [role="radiogroup"] button,
+div[class*="st-key-suggest_"] button {
+    position: relative !important;
+    overflow: hidden !important;
+}
+[class*="st-key-nav_"] button::before,
+div.st-key-chat_col [role="radiogroup"] button::before,
+div.st-key-mode_bar [role="radiogroup"] button::before,
+div[class*="st-key-suggest_"] button::before {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: 180%; height: 340%; pointer-events: none;
+    border-radius: 50%; opacity: 0;
+    background: radial-gradient(circle, rgba(0, 113, 227, .26) 0%, rgba(0, 113, 227, 0) 68%);
+}
+[class*="st-key-nav_"] button:active::before,
+div.st-key-chat_col [role="radiogroup"] button:active::before,
+div.st-key-mode_bar [role="radiogroup"] button:active::before,
+div[class*="st-key-suggest_"] button:active::before {
+    animation: mx-tap-ripple var(--t-panel) var(--ease-out) forwards;
+}
+div.st-key-chat_col [role="radiogroup"] button:active,
+div.st-key-mode_bar [role="radiogroup"] button:active {transform: scale(.95) !important;}
+div[class*="st-key-suggest_"] button:active {transform: scale(.985) !important;}
+
+/* --- 卡片 / 指标：轻微抬升 --- */
+.stat-card, .detail-metrics .dm, div.st-key-chat_head button {
+    transition: transform var(--t-base) var(--ease-out),
+                box-shadow var(--t-base) var(--ease-out),
+                background-color var(--t-base) var(--ease-out),
+                border-color var(--t-base) var(--ease-out) !important;
+}
+.stat-card:hover {
+    transform: translate3d(0, -2px, 0);
+    box-shadow: 0 6px 16px rgba(16, 24, 40, .07);
+}
+
+/* --- 视图 / 面板切换：统一在 apple-motion.css ---
+   主区 workspace_view_* 的「淡入 + 6px 上浮」、右栏插入列的右侧推入、
+   侧栏宽度补间，全部由动效层负责，这里不再重复定义。
+   模糊桥已下线：大面积 filter 动画会把帧间隔拉到 20ms 以上，反而显卡。 */
+
+/* --- 建议问题、助手气泡：逐条轻微入场 --- */
+div.st-key-chat_area [data-testid="stHorizontalBlock"] button {animation: mx-fade-in var(--t-base) var(--ease-out) both;}
+
+/* --- 统一补间：所有可交互元素共用一套曲线 ---
+   之前只有少数元素写了 transition，其它按钮 / 输入框 / 下拉是硬切，
+   同一屏里一半渐变一半瞬变，操作起来就会觉得「有的地方顺、有的地方跳」。
+   只补 background/border/color/box-shadow 这些不会触发布局的属性，
+   transform 交给各控件自己的按压规则。 */
+.stApp button,
+.stApp [role="button"],
+.stApp [data-baseweb="input"] > div,
+.stApp [data-baseweb="select"] > div,
+.stApp input,
+.stApp textarea,
+.stApp [data-testid="stCheckbox"] > label > span:first-child,
+.stApp [data-testid="stToggle"] label > div {
+    transition-property: background-color, border-color, color, box-shadow, opacity;
+    transition-duration: .18s;
+    transition-timing-function: var(--ease-out);
+}
+/* 栏内滚动用平滑滚动（点击左侧菜单跳到顶部时不硬跳） */
+div.st-key-lib_col, div.st-key-chat_area, div.st-key-nav_mid, div[role="dialog"] {
+    scroll-behavior: smooth;
+}
+
+/* --- 弹窗 / 提示条：同样交给 apple-motion.css（淡入 + 10px 上浮，280ms） --- */
+
+/* ==================================================================
+   工作区页面：统一版式
+   12 个菜单页 + 对应弹窗共用同一套原语。此前各页直接输出 st.metric /
+   st.tabs / st.dataframe：数字 28px、Tab 像光秃秃的下划线链接、表格
+   列宽被内容撑得七零八落。这里只改版式，不动业务结构。
+   ================================================================== */
+:root {
+    --ws-line: rgba(60, 60, 67, .085);
+    --ws-line-soft: rgba(60, 60, 67, .055);
+    --ws-card: #FFFFFF;
+    --ws-radius: 14px;
+    --ws-ease: cubic-bezier(.22, 1, .36, 1);
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stVerticalBlock"] {gap: 10px;}
+
+/* --- 分段式 Tab：不再用灰色轨道（整页发灰的一大来源），
+   改成参考图 4 那样「透明底 + 浅蓝选中胶囊」，只保留一处彩色。 --- */
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stTabs"] [role="tablist"] {
+    width: fit-content !important; gap: 4px !important; padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important; border-radius: 0 !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stTab"] {
+    height: 30px !important; min-height: 30px !important;
+    padding: 0 12px !important; margin: 0 !important;
+    border-radius: 8px !important; color: #596069 !important;
+    background: transparent !important;
+    transition: background-color .18s var(--ws-ease), color .18s var(--ws-ease) !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stTab"] p {
+    font-size: 12.5px !important; font-weight: 520 !important; color: inherit !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stTab"]:hover {
+    color: #16181C !important; background: #F2F3F5 !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stTab"][aria-selected="true"] {
+    background: #EAF2FF !important; color: #0A66D6 !important;
+    box-shadow: none !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stTab"][aria-selected="true"] p {
+    font-weight: 600 !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) .react-aria-SelectionIndicator {display: none !important;}
+:is(div.st-key-lib_col, div[role="dialog"]) [role="tabpanel"] {padding-top: 12px !important;}
+/* 二级 Tab（摘要里再分文档/总览）再降一档，避免两层轨道抢注意力 */
+:is(div.st-key-lib_col, div[role="dialog"]) [role="tabpanel"] [data-testid="stTab"] {height: 27px !important; min-height: 27px !important;}
+:is(div.st-key-lib_col, div[role="dialog"]) [role="tabpanel"] [data-testid="stTab"] p {font-size: 12px !important;}
+
+/* --- 指标：一张张小卡片；数值回到 23px，副标题与警示各自成行 --- */
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMetric"] {
+    background: var(--ws-card);
+    border: 1px solid var(--ws-line);
+    border-radius: var(--ws-radius);
+    padding: 12px 14px 11px;
+    height: 100%; min-height: 82px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .028);
+    transition: box-shadow .2s var(--ws-ease);
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMetric"]:hover {
+    box-shadow: 0 5px 16px rgba(16, 24, 40, .06);
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMetricLabel"] p {
+    font-size: 11.5px !important; font-weight: 500 !important;
+    color: #6E6E73 !important; letter-spacing: .01em;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMetricValue"],
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMetricValue"] p {
+    font-size: 23px !important; font-weight: 620 !important;
+    letter-spacing: -.025em !important; line-height: 1.25 !important;
+    color: #1D1D1F !important; font-variant-numeric: tabular-nums;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMetricDelta"] {
+    font-size: 11px !important; font-weight: 500 !important; gap: 3px !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMetricDelta"] svg {
+    width: 11px !important; height: 11px !important;
+}
+
+/* --- 标题层级：页面内的小标题统一成 13px/650，不再和正文抢 --- */
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMarkdownContainer"] h3,
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMarkdownContainer"] h4 {
+    font-size: 14px !important; font-weight: 650 !important;
+    letter-spacing: -.015em; color: #1D1D1F; margin: 6px 0 2px;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMarkdownContainer"] h5 {
+    font-size: 12.5px !important; font-weight: 620 !important;
+    letter-spacing: 0; color: #4B5058; margin: 10px 0 2px;
+}
+/* 「**小标题**」这种整段加粗的写法在 12 个页面里到处都是，
+   与其逐个改代码，不如把「只有加粗」的段落直接当小标题渲染。 */
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stMarkdownContainer"] > p:has(> strong:only-child) {
+    font-size: 13px; font-weight: 645; color: #1D1D1F;
+    /* 之前是 -2px 负边距，紧跟着的说明文字会被拽上来贴住小标题的下缘，
+       在 12 个页面里表现为「两行字压在一起」。改成正常下边距。 */
+    letter-spacing: -.01em; margin: 8px 0 2px;
+}
+/* 紧跟在小标题后面的那行灰说明，再让出 2px，两行才不会贴成一块 */
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stElementContainer"]:has(> [data-testid="stMarkdownContainer"] > p > strong:only-child) {
+    margin-bottom: 2px;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stCaptionContainer"] p,
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stCaptionContainer"] {
+    font-size: 11.5px !important; color: #757B85 !important; line-height: 1.62 !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) hr {
+    margin: 14px 0 !important; border: 0 !important;
+    border-top: 1px solid var(--ws-line) !important;
+}
+
+/* --- 提示条 / 折叠面板 / 代码块 / 输入框：圆角与字号对齐 --- */
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stAlert"] {
+    border-radius: 12px !important; border: 1px solid var(--ws-line-soft) !important;
+    padding: 10px 12px !important; box-shadow: none !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stAlert"] p {
+    font-size: 12.5px !important; line-height: 1.65 !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stExpander"] details {
+    border: 1px solid var(--ws-line) !important; border-radius: 12px !important;
+    background: var(--ws-card) !important; overflow: hidden;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stExpander"] summary {
+    padding: 9px 12px !important; border-radius: 12px !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stExpander"] summary p {
+    font-size: 12.5px !important; font-weight: 560 !important; color: #2C2E33 !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stCode"] pre {
+    border-radius: 10px !important; font-size: 11.5px !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-baseweb="select"] > div,
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stTextInput"] input,
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stNumberInput"] input {
+    min-height: 36px !important; border-radius: 9px !important;
+    font-size: 12.5px !important; border-color: #E4E6EA !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stWidgetLabel"] p {
+    font-size: 11.5px !important; font-weight: 500 !important; color: #6E6E73 !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stButton"] button {
+    border-radius: 9px !important; font-size: 12.5px !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stProgress"] div[role="progressbar"] {
+    height: 6px !important; border-radius: 999px !important; background: #EFF1F4 !important;
+}
+:is(div.st-key-lib_col, div[role="dialog"]) [data-testid="stProgress"] div[role="progressbar"] > div {
+    border-radius: 999px !important; background: var(--mx-blue) !important;
+}
+/* 工具栏保持 36px，不被上面的通用按钮规则压扁 */
+div.st-key-view_bar [data-testid="stButton"] button {min-height: 36px !important;}
+
+/* --- 页面自定义原语：指标格 / 标签 / 表格 / 引导句 --- */
+.ws-stats {
+    display: grid; grid-template-columns: repeat(var(--ws-cols, 4), minmax(0, 1fr));
+    /* 同一组指标里，带进度条那张会把整行撑高 12px，不带条的行就矮一截，
+       两排卡片拼在一起像没对齐。行高统一 1fr，进度条再用 margin-top:auto 压到底。 */
+    grid-auto-rows: 1fr;
+    gap: 10px; margin: 2px 0;
+}
+.ws-stat {
+    background: var(--ws-card); border: 1px solid var(--ws-line);
+    border-radius: var(--ws-radius); padding: 12px 14px 11px; min-width: 0;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .028);
+    display: flex; flex-direction: column;
+}
+.ws-stat-label {
+    font-size: 11.5px; color: #6E6E73; font-weight: 500; line-height: 1.4;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ws-stat-value {
+    font-size: 23px; font-weight: 620; letter-spacing: -.025em; color: #1D1D1F;
+    line-height: 1.25; margin-top: 4px; font-variant-numeric: tabular-nums;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ws-stat-note {
+    font-size: 11px; color: #838993; margin-top: 3px; line-height: 1.4;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ws-stat-note.warn {color: #B4690E;}
+.ws-stat-note.ok {color: #0B7A55;}
+.ws-stat-value.sm {font-size: 15px; font-weight: 600; letter-spacing: -.01em; margin-top: 6px;}
+.ws-stat-bar {
+    height: 4px; border-radius: 999px; background: #F0F1F4;
+    margin-top: auto; overflow: hidden;
+}
+.ws-stat-bar i {
+    display: block; height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, #2F6FEB, #5B8DEF);
+}
+/* 段落抬头：标题一行、说明一行。之前是 flex 单行 + ellipsis，说明文字一长就被截成
+   「…」，短页面上还跟下面的卡片挤在同一条基线上，看着像标题没写完。 */
+.ws-lead {display: flex; flex-direction: column; gap: 3px; min-width: 0; margin: 2px 0 0;}
+.ws-lead b {font-size: 13.5px; font-weight: 650; color: #1D1D1F; letter-spacing: -.01em; line-height: 1.35;}
+.ws-lead span {
+    font-size: 11.5px; line-height: 1.55; color: #7C828B;
+    white-space: normal; overflow-wrap: anywhere;
+}
+.ws-chiprow {display: flex; flex-wrap: wrap; gap: 6px;}
+.ws-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 9px; border-radius: 8px;
+    background: #F6F7F9; border: 1px solid var(--ws-line-soft);
+    font-size: 11.5px; color: #4B5058; line-height: 1.4; max-width: 100%;
+}
+.ws-chip b {font-weight: 600; color: #86909B; flex: 0 0 auto;}
+.ws-chip em {
+    font-style: normal; color: #2C2E33; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ws-table {width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px;}
+.ws-table th {
+    font-size: 11px; font-weight: 600; color: #767C86; text-align: left;
+    padding: 7px 10px; background: #FAFAFC;
+    border-top: 1px solid var(--ws-line); border-bottom: 1px solid var(--ws-line);
+}
+.ws-table th:first-child {border-left: 1px solid var(--ws-line); border-radius: 10px 0 0 0;}
+.ws-table th:last-child {border-right: 1px solid var(--ws-line); border-radius: 0 10px 0 0;}
+.ws-table td {
+    padding: 9px 10px; color: #2C2E33;
+    border-bottom: 1px solid var(--ws-line-soft);
+}
+.ws-table tbody tr:hover td {background: #FBFCFF;}
+.ws-table tbody tr:last-child td {border-bottom: 1px solid var(--ws-line);}
+.ws-table .num {
+    text-align: right; color: #5A5F66; font-variant-numeric: tabular-nums;
+    width: 1%; white-space: nowrap;
+}
+.ws-table .name {
+    max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-empty {
+    padding: 18px 14px; border: 1px dashed #DFE3E9; border-radius: 12px;
+    text-align: center; font-size: 12px; color: #7C828B; background: #FFFFFF;
+}
+/* 空白页的引导卡：一句现状 + 三步命令。比一行居中的灰字更能撑住页面 */
+.ws-guide {
+    border: 1px dashed #DFE3E9; border-radius: 14px; background: #FFFFFF;
+    padding: 16px 18px 15px;
+}
+.ws-guide-title {font-size: 12.5px; font-weight: 620; color: #3F444C; margin-bottom: 10px;}
+.ws-guide-steps {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;}
+.ws-guide-step {
+    display: flex; flex-direction: column; gap: 4px;
+    background: #FAFBFC; border: 1px solid var(--ws-line-soft);
+    border-radius: 10px; padding: 9px 11px; min-width: 0;
+}
+.ws-guide-step b {
+    font-size: 10.5px; font-weight: 650; color: #9AA0A9;
+    letter-spacing: .04em; text-transform: uppercase;
+}
+.ws-guide-step code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px; color: #2C2E33; background: transparent; padding: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ws-guide-step span {font-size: 11px; color: #838993; line-height: 1.5;}
+/* 小节标题：比 .ws-lead 更轻，用来切分「指标 → 明细表」这类段落 */
+.ws-sub {
+    font-size: 12px; font-weight: 600; color: #646A73;
+    letter-spacing: .01em; margin: 6px 0 -4px;
+}
+
+/* --- 知识摘要：左列文档清单 + 右列阅读面板 ---
+   摘要页原来的问题是「一个下拉框 + 一大段 markdown + 沉底的按钮」：
+   ## 标题在弹窗里渲染成 32px，关键词挤成一条长句，正文没读完就找不到换文档的地方。
+   现在按 HIG 的两层结构拆开：左边是导航（清单，选中态同时给底色和文字色，不靠颜色单通道），
+   右边是内容（标题、元信息、动作同处一屏），正文再按小节重排版式。 */
+.st-key-km_doclist {
+    background: #FBFBFD; border: 1px solid var(--ws-line);
+    border-radius: 12px; padding: 5px;
+    /* 条数多时内部滚动，条数少时自然收短 */
+    max-height: min(420px, calc(100vh - 400px));
+    overflow-y: auto; overscroll-behavior: contain;
+    scrollbar-width: thin !important;
+}
+.st-key-km_doclist::-webkit-scrollbar {width: 6px !important; display: block !important;}
+.st-key-km_doclist::-webkit-scrollbar-thumb {background: #DDE1E7 !important; border-radius: 3px;}
+.st-key-km_doclist [data-testid="stRadioGroup"] {gap: 2px !important;}
+.st-key-km_doclist [data-testid="stRadioOption"] {
+    padding: 7px 9px !important; border-radius: 9px; min-height: 36px;
+    align-items: flex-start;
+    transition: background-color .16s var(--ws-ease);
+}
+.st-key-km_doclist [data-testid="stRadioOption"]:hover {background: #F1F3F7;}
+.st-key-km_doclist [data-testid="stRadioOption"][data-selected],
+.st-key-km_doclist [data-testid="stRadioOption"]:has([data-selected]) {background: #EAF2FF;}
+.st-key-km_doclist [data-testid="stRadioOption"] p {
+    font-size: 12.2px !important; line-height: 1.5 !important; color: #2C2E33 !important;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; word-break: break-word;
+}
+.st-key-km_doclist [data-testid="stRadioOption"][data-selected] p,
+.st-key-km_doclist [data-testid="stRadioOption"]:has([data-selected]) p {
+    color: #0A5FC4 !important; font-weight: 600 !important;
+}
+/* 筛选与范围切换：跟 Tab 用同一套「透明底 + 浅蓝选中胶囊」，
+   默认的灰色轨道在弹窗里会多出一条视觉基线，和下面的列表打架 */
+.st-key-km_sum_scope [data-testid="stButtonGroup"],
+.st-key-km_sum_filter [data-testid="stButtonGroup"] {gap: 4px; background: transparent;}
+.st-key-km_sum_scope [data-testid="stButtonGroup"] button,
+.st-key-km_sum_filter [data-testid="stButtonGroup"] button {
+    height: 30px !important; min-height: 30px !important; padding: 0 12px !important;
+    border: 1px solid transparent !important; background: transparent !important;
+    border-radius: 8px !important; box-shadow: none !important;
+    color: #596069 !important; font-size: 12.2px !important; font-weight: 500 !important;
+    transition: background-color .16s var(--ws-ease), color .16s var(--ws-ease);
+}
+.st-key-km_sum_scope [data-testid="stButtonGroup"] button:hover,
+.st-key-km_sum_filter [data-testid="stButtonGroup"] button:hover {
+    background: #F2F3F5 !important; color: #16181C !important;
+}
+.st-key-km_sum_scope [data-testid="stButtonGroup"] button[data-selected="true"],
+.st-key-km_sum_filter [data-testid="stButtonGroup"] button[data-selected="true"] {
+    background: #EAF2FF !important; color: #0A66D6 !important; font-weight: 600 !important;
+}
+.st-key-km_sum_scope [data-testid="stButtonGroup"] button p,
+.st-key-km_sum_filter [data-testid="stButtonGroup"] button p {
+    font-size: inherit !important; font-weight: inherit !important; color: inherit !important;
+}
+/* 面板抬头：标题可以两行，元信息一行灰字 */
+.km-title {
+    font-size: 14.5px; font-weight: 660; color: #1D1D1F;
+    letter-spacing: -.015em; line-height: 1.42; overflow-wrap: anywhere;
+}
+.km-meta {font-size: 11.5px; color: #7C828B; margin-top: 3px; line-height: 1.5;}
+.km-kws {display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 2px;}
+.km-kw-label {
+    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--ws-line-soft);
+    font-size: 12px; font-weight: 600; color: #8A9099; letter-spacing: .02em;
+}
+.km-kw {
+    font-size: 11px; color: #4B5058; background: #F5F6F8;
+    border: 1px solid var(--ws-line-soft); border-radius: 6px;
+    padding: 3px 7px; line-height: 1.35; max-width: 100%;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* 左栏关键词卡：宽屏把正文末尾的标签搬上来，填住清单下方的空白 */
+.km-kw-aside {
+    margin-top: 12px; padding: 12px 13px 10px;
+    background: #FCFCFD; border: 1px solid var(--ws-line); border-radius: 12px;
+}
+.km-kw-aside-t {font-size: 11.6px; font-weight: 650; color: #4B5058; margin-bottom: 8px;}
+.km-kw-aside .km-kws {margin: 0;}
+.km-kw-aside .km-kw {font-size: 10.8px; padding: 2px 6px;}
+.km-kw-aside-n {font-size: 11.4px; color: #8A9099; line-height: 1.62;}
+.km-kw-aside-f {
+    margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--ws-line-soft);
+    font-size: 11px; color: #9AA0A8; line-height: 1.5;
+}
+/* 宽屏时关键词只在左栏；窄屏再放回正文末尾 */
+.km-kw-foot {display: none;}
+/* 正文：段落留白、列表缩进、行高 1.78；行宽收在 74ch 以内，长段落才不糊成一片 */
+.km-read {margin-top: 12px; max-width: 74ch;}
+.km-sec {border-top: 1px solid var(--ws-line-soft); margin-top: 14px; padding-top: 12px;}
+.km-sec:first-child {border-top: 0; margin-top: 4px; padding-top: 0;}
+.km-sec h4 {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 12.6px; font-weight: 650; color: #3F444C;
+    letter-spacing: .01em; margin: 0 0 7px;
+}
+.km-sec h4::before {
+    content: ""; flex: 0 0 auto; width: 3px; height: 11px;
+    border-radius: 2px; background: #C9D6EA;
+}
+.km-sec-body {font-size: 13px; color: #2C2E33; line-height: 1.78; overflow-wrap: anywhere;}
+.km-sec-body p {margin: 0 0 8px;}
+.km-sec-body p:last-child {margin-bottom: 0;}
+.km-sec-body ul, .km-sec-body ol {margin: 0 0 7px; padding-left: 16px;}
+.km-sec-body li {margin: 0 0 6px; padding-left: 2px;}
+.km-sec-body li:last-child {margin-bottom: 0;}
+.km-sec-body li::marker {color: #A9B4C4;}
+.km-sec-body b {font-weight: 640; color: #1D1D1F;}
+.km-sec-body code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.8px; background: #F3F4F6; border-radius: 4px; padding: 1px 4px;
+}
+.km-sec-body blockquote {
+    margin: 0 0 7px; padding: 2px 0 2px 10px;
+    border-left: 2px solid #DCE3EC; color: #5A5F66;
+}
+/* 第一节（通常是「摘要」）做成导语卡：整篇的结论先读，后面的小节再展开细节 */
+.km-sec.lead {
+    background: #F7F9FC; border: 1px solid #E8EEF7; border-radius: 12px;
+    padding: 13px 14px 12px; margin-top: 2px;
+}
+.km-sec.lead h4 {color: #0A5FC4; margin-bottom: 8px;}
+.km-sec.lead h4::before {background: #2F6FEB;}
+.km-sec.lead .km-sec-body {font-size: 13.4px; line-height: 1.85; color: #24262B;}
+/* 空摘要：说清现状 + 下一步，而不是只丢一句「还没有生成」 */
+.km-empty {padding: 20px 2px 6px;}
+.km-empty-title {
+    font-size: 14px; font-weight: 650; color: #1D1D1F;
+    line-height: 1.45; overflow-wrap: anywhere;
+}
+.km-empty-note {
+    margin-top: 6px; max-width: 56ch;
+    font-size: 12.2px; color: #757B85; line-height: 1.72;
+}
+/* 正文自己滚，抬头不动：长摘要不再把整页拉成一条长卷轴，
+   「重新生成」也永远停在右上角，不用为了点它再滑回顶部。 */
+.st-key-km_sum_body {
+    max-height: clamp(240px, calc(100vh - 400px), 720px);
+    overflow-y: auto; overscroll-behavior: contain;
+    padding: 2px 10px 24px 2px; margin-top: 8px;
+    scrollbar-width: thin !important; scrollbar-color: #D7DBE2 transparent;
+}
+/* 全站把滚动条藏掉了，这块是唯一需要「看得出来还能往下」的区域，单独放一条细条 */
+.st-key-km_sum_body::-webkit-scrollbar {
+    width: 8px !important; height: 8px !important; display: block !important;
+}
+.st-key-km_sum_body::-webkit-scrollbar-thumb {background: #D9DDE4 !important; border-radius: 4px;}
+.st-key-km_sum_body::-webkit-scrollbar-track {background: transparent !important;}
+/* 目录/备注默认折叠：标题就是一整条可点行，右侧给出「展开 / 收起」文字，不只靠箭头 */
+.km-fold {padding-top: 10px; margin-top: 12px;}
+.km-fold summary {
+    display: flex; align-items: center; gap: 6px;
+    list-style: none; cursor: pointer;
+    font-size: 12.6px; font-weight: 650; color: #3F444C; margin-bottom: 4px;
+}
+.km-fold summary::-webkit-details-marker {display: none;}
+.km-fold summary::before {
+    content: ""; flex: 0 0 auto; width: 3px; height: 11px;
+    border-radius: 2px; background: #C9D6EA;
+}
+.km-fold summary::after {
+    content: "展开"; margin-left: auto;
+    font-size: 11px; font-weight: 500; color: #0A66D6;
+}
+.km-fold[open] summary::after {content: "收起";}
+.km-fold[open] summary {margin-bottom: 7px;}
+.st-key-km_sum_pane {min-width: 0; position: relative;}
+/* 卡片底边用一层白雾收口：正文滚到一半时不会出现「被刀切掉半行」的硬边，
+   同时暗示下面还有内容。padding-bottom 留出的 24px 保证滚到底时最后一行不被雾压住。 */
+.st-key-km_sum_pane::after {
+    content: ""; position: absolute; left: 1px; right: 11px; bottom: 1px; height: 32px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%,
+                rgba(255, 255, 255, .72) 45%, #fff 85%);
+    border-radius: 0 0 12px 12px; pointer-events: none; z-index: 5;
+}
+/* 列默认带内容最小宽度，窄窗口会把右栏顶出可视区；先归零再让内部自己换行 */
+.st-key-km_sum_split {container-type: inline-size;}
+.st-key-km_sum_split [data-testid="stColumn"] {min-width: 0;}
+.st-key-km_sum_split [data-testid="stColumn"] > div {min-width: 0;}
+/* 窄窗口（小屏 / 浏览器放大）不再左右并排：文档列表收成一条可横向滑动的选择条，
+   阅读区占满整行，避免两栏被硬挤成一条缝、右边缘还被裁掉。 */
+@media (max-width: 1180px) {
+    /* 只动「装着文档清单的那一对分栏」，用 :has 认人：不同 Streamlit 版本
+       中间可能多一层包装，写死 stLayoutWrapper 链会整段失效（列就永远并不起来） */
+    .st-key-km_sum_split [data-testid="stHorizontalBlock"]:has(.st-key-km_doclist) {
+        flex-wrap: wrap; gap: 12px;
+    }
+    .st-key-km_sum_split [data-testid="stHorizontalBlock"]:has(.st-key-km_doclist)
+    > [data-testid="stColumn"] {
+        flex: 1 1 100% !important; width: 100% !important; min-width: 0 !important;
+    }
+    .st-key-km_doclist {
+        height: auto !important; max-height: 64px; padding: 4px !important;
+        overflow-x: auto; overflow-y: hidden;
+    }
+    /* 横向条超出宽度时给一条细滚动条 + 右缘渐隐，否则「右边还有文档」完全看不出来 */
+    .st-key-km_doclist {
+        scrollbar-width: thin !important;
+        -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+        mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+    }
+    .st-key-km_doclist::-webkit-scrollbar {
+        height: 6px !important; display: block !important;
+    }
+    .st-key-km_doclist::-webkit-scrollbar-thumb {background: #DDE1E8 !important; border-radius: 3px;}
+    .st-key-km_doclist [data-testid="stRadioGroup"] {
+        flex-direction: row; flex-wrap: nowrap; overflow-x: auto; gap: 4px;
+    }
+    .st-key-km_doclist [data-testid="stRadioOption"] {
+        flex: 0 0 auto; min-height: 40px !important; padding: 5px 9px !important;
+        align-items: center !important;
+    }
+    .st-key-km_doclist [data-testid="stRadioOption"] p {
+        display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        max-width: 210px; -webkit-line-clamp: 1;
+    }
+    /* 抬头三列在窄栏里差十几像素就会顶到卡片边框，先把列间距收紧 */
+    .st-key-km_sum_head [data-testid="stHorizontalBlock"] {gap: 8px !important;}
+    .st-key-km_sum_body {max-height: clamp(220px, calc(100vh - 440px), 720px);}
+    .km-kw-aside {display: none;}
+    .km-kw-foot {display: block;}
+}
+/* 只看窗口宽度会漏掉「窗口挺宽、面板被侧栏和大留白挤窄」的情况，
+   所以再按面板自身宽度判断一次：面板窄于 860px 同样收成单列。 */
+@container (max-width: 860px) {
+    .st-key-km_sum_split [data-testid="stHorizontalBlock"]:has(.st-key-km_doclist) {
+        flex-wrap: wrap; gap: 12px;
+    }
+    .st-key-km_sum_split [data-testid="stHorizontalBlock"]:has(.st-key-km_doclist)
+    > [data-testid="stColumn"] {
+        flex: 1 1 100% !important; width: 100% !important; min-width: 0 !important;
+    }
+    .st-key-km_doclist {
+        height: auto !important; max-height: 64px; padding: 4px !important;
+        overflow-x: auto; overflow-y: hidden;
+    }
+    /* 横向条超出宽度时给一条细滚动条 + 右缘渐隐，否则「右边还有文档」完全看不出来 */
+    .st-key-km_doclist {
+        scrollbar-width: thin !important;
+        -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+        mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+    }
+    .st-key-km_doclist::-webkit-scrollbar {
+        height: 6px !important; display: block !important;
+    }
+    .st-key-km_doclist::-webkit-scrollbar-thumb {background: #DDE1E8 !important; border-radius: 3px;}
+    .st-key-km_doclist [data-testid="stRadioGroup"] {
+        flex-direction: row; flex-wrap: nowrap; overflow-x: auto; gap: 4px;
+    }
+    .st-key-km_doclist [data-testid="stRadioOption"] {
+        flex: 0 0 auto; min-height: 40px !important; padding: 5px 9px !important;
+        align-items: center !important;
+    }
+    .st-key-km_doclist [data-testid="stRadioOption"] p {
+        display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        max-width: 210px; -webkit-line-clamp: 1;
+    }
+    .st-key-km_sum_body {max-height: clamp(220px, calc(100vh - 440px), 720px);}
+    .km-kw-aside {display: none;}
+    .km-kw-foot {display: block;}
+}
+/* 工具栏在窄窗口折成两行，搜索框不再被压成一条细缝 */
+@media (max-width: 980px) {
+    .st-key-km_sum_bar [data-testid="stHorizontalBlock"] {flex-wrap: wrap; gap: 8px;}
+    .st-key-km_sum_bar [data-testid="stColumn"] {
+        flex: 1 1 46% !important; min-width: 0 !important;
+    }
+    .st-key-km_sum_bar [data-testid="stColumn"]:last-child {flex: 1 1 100% !important;}
+}
+/* 再窄就把抬头拆成两段：标题独占一行，动作跟在下面，按钮不会被标题挤出去 */
+@media (max-width: 720px) {
+    .st-key-km_sum_head [data-testid="stHorizontalBlock"] {flex-wrap: wrap; gap: 8px;}
+    .st-key-km_sum_head [data-testid="stColumn"] {
+        flex: 1 1 100% !important; min-width: 0 !important;
+    }
+    /* 动作列按内容宽度站好，不能被 flex 压成几十像素（「重新生成」会只剩一个字） */
+    .st-key-km_sum_head [data-testid="stColumn"]:nth-child(2),
+    .st-key-km_sum_head [data-testid="stColumn"]:nth-child(3) {
+        flex: 0 0 auto !important; width: auto !important;
+    }
+    .st-key-km_sum_head [data-testid="stColumn"]:nth-child(3) button {padding-left: 10px; padding-right: 10px;}
+}
+/* 弹层本身也不许比视口宽（浏览器放大到 125% 时最容易踩到） */
+@media (max-width: 1100px) {
+    [data-testid="stDialog"] {max-width: calc(100vw - 16px) !important;}
+}
+/* --- 版本管理：左侧文档清单 + 右侧版本时间线 --- */
+.st-key-km_ver_split {container-type: inline-size;}
+.st-key-km_ver_split [data-testid="stColumn"] {min-width: 0;}
+.st-key-km_ver_split [data-testid="stColumn"] > div {min-width: 0;}
+/* 左侧清单：和摘要页同一套卡片式单选，选中态给底色 + 文字色，不只靠颜色 */
+.st-key-km_ver_doclist {
+    background: #FBFBFD; border: 1px solid var(--ws-line);
+    border-radius: 12px; padding: 5px;
+    max-height: min(360px, calc(100vh - 440px));
+    overflow-y: auto; overscroll-behavior: contain;
+    scrollbar-width: thin !important;
+}
+.st-key-km_ver_doclist::-webkit-scrollbar {width: 6px !important; display: block !important;}
+.st-key-km_ver_doclist::-webkit-scrollbar-thumb {background: #DDE1E7 !important; border-radius: 3px;}
+.st-key-km_ver_doclist [data-testid="stRadioGroup"] {gap: 2px !important;}
+.st-key-km_ver_doclist [data-testid="stRadioOption"] {
+    padding: 7px 9px !important; border-radius: 9px; min-height: 36px;
+    align-items: flex-start;
+    transition: background-color .16s var(--ws-ease);
+}
+.st-key-km_ver_doclist [data-testid="stRadioOption"]:hover {background: #F1F3F7;}
+.st-key-km_ver_doclist [data-testid="stRadioOption"][data-selected],
+.st-key-km_ver_doclist [data-testid="stRadioOption"]:has([data-selected]) {background: #EAF2FF;}
+.st-key-km_ver_doclist [data-testid="stRadioOption"] p {
+    font-size: 12.2px !important; line-height: 1.5 !important; color: #2C2E33 !important;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; word-break: break-word;
+}
+.st-key-km_ver_doclist [data-testid="stRadioOption"][data-selected] p,
+.st-key-km_ver_doclist [data-testid="stRadioOption"]:has([data-selected]) p {
+    color: #0A5FC4 !important; font-weight: 600 !important;
+}
+/* 清单下方的说明卡：把左下角这块用起来，同时解释快照从哪来 */
+.km-ver-aside {
+    margin-top: 12px; padding: 12px 13px 10px;
+    background: #FCFCFD; border: 1px solid var(--ws-line); border-radius: 12px;
+}
+.km-ver-aside-t {font-size: 11.6px; font-weight: 650; color: #4B5058; margin-bottom: 8px;}
+.km-ver-aside-r {
+    position: relative; padding-left: 10px; margin-bottom: 6px;
+    font-size: 11.4px; color: #7C828B; line-height: 1.62;
+}
+.km-ver-aside-r::before {
+    content: ""; position: absolute; left: 0; top: 7px;
+    width: 3px; height: 3px; border-radius: 50%; background: #C9D2DE;
+}
+.km-ver-aside-f {
+    margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--ws-line-soft);
+    font-size: 11px; color: #9AA0A8; line-height: 1.5;
+}
+/* 右侧面板抬头 */
+.st-key-km_ver_pane {min-width: 0;}
+.km-ver-head {
+    padding: 0 2px 11px; margin-bottom: 12px;
+    border-bottom: 1px solid var(--ws-line-soft);
+}
+.km-ver-title {
+    font-size: 14.5px; font-weight: 660; color: #1D1D1F;
+    letter-spacing: -.015em; line-height: 1.42; overflow-wrap: anywhere;
+}
+.km-ver-sub {margin-top: 3px; font-size: 11.5px; color: #7C828B; line-height: 1.5;}
+.km-ver-tip {
+    margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+    background: #FAFBFC; border: 1px dashed #E3E7EE;
+    font-size: 11.6px; color: #8A9099; line-height: 1.6;
+}
+div[class*="st-key-km_ver_row_"] {
+    background: #fff; border: 1px solid var(--ws-line); border-radius: 12px;
+    padding: 9px 14px; margin-bottom: 2px;
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+div[class*="st-key-km_ver_row_"]:hover {
+    border-color: #D6DEEA; box-shadow: 0 1px 3px rgba(16, 24, 40, .04);
+}
+.km-ver-chip {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 34px; height: 22px; padding: 0 8px; border-radius: 6px;
+    background: #F2F4F7; color: #4B5058; font-size: 11px; font-weight: 650;
+}
+.km-ver-line {display: flex; align-items: center; gap: 7px; min-width: 0;}
+.km-ver-note {
+    font-size: 13px; font-weight: 600; color: #1D1D1F; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.km-ver-now {
+    flex: 0 0 auto; font-size: 10px; font-weight: 600; color: #0A66D6;
+    background: #EAF2FF; border-radius: 5px; padding: 1px 6px;
+}
+.km-ver-time {margin-top: 3px; font-size: 11px; color: #8A9099;}
+.km-ver-meta {
+    font-size: 11.2px; color: #6B727C; line-height: 1.6;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.km-ver-meta code {
+    font-size: 10.8px; color: #8A9099; background: #F4F5F7;
+    border-radius: 4px; padding: 1px 4px;
+}
+div[class*="st-key-km_ver_danger_"] button {
+    color: #B42318 !important; border-color: #EED9D5 !important;
+    background: #FFFCFB !important;
+}
+div[class*="st-key-km_ver_danger_"] button:hover {
+    border-color: #E2B7B0 !important; background: #FFF7F5 !important;
+}
+/* 窄窗口：两栏堆叠，清单收成一条可横滑的条（和摘要页同一套行为） */
+@media (max-width: 1180px) {
+    .st-key-km_ver_split [data-testid="stHorizontalBlock"]:has(.st-key-km_ver_doclist) {
+        flex-wrap: wrap; gap: 12px;
+    }
+    .st-key-km_ver_split [data-testid="stHorizontalBlock"]:has(.st-key-km_ver_doclist)
+    > [data-testid="stColumn"] {flex: 1 1 100% !important; width: 100% !important; min-width: 0 !important;}
+    .st-key-km_ver_doclist {
+        height: auto !important; max-height: 64px; padding: 4px !important;
+        overflow-x: auto; overflow-y: hidden;
+        scrollbar-width: thin !important;
+        -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+        mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+    }
+    .st-key-km_ver_doclist [data-testid="stRadioGroup"] {
+        flex-direction: row; flex-wrap: nowrap; overflow-x: auto; gap: 4px;
+    }
+    .st-key-km_ver_doclist [data-testid="stRadioOption"] {
+        flex: 0 0 auto; min-height: 40px !important; padding: 5px 9px !important;
+        align-items: center !important;
+    }
+    .st-key-km_ver_doclist [data-testid="stRadioOption"] p {
+        display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        max-width: 210px; -webkit-line-clamp: 1;
+    }
+    .km-ver-aside {display: none;}
+}
+@container (max-width: 860px) {
+    .st-key-km_ver_split [data-testid="stHorizontalBlock"]:has(.st-key-km_ver_doclist) {
+        flex-wrap: wrap; gap: 12px;
+    }
+    .st-key-km_ver_split [data-testid="stHorizontalBlock"]:has(.st-key-km_ver_doclist)
+    > [data-testid="stColumn"] {flex: 1 1 100% !important; width: 100% !important; min-width: 0 !important;}
+    .st-key-km_ver_doclist {
+        height: auto !important; max-height: 64px; padding: 4px !important;
+        overflow-x: auto; overflow-y: hidden;
+        scrollbar-width: thin !important;
+        -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+        mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+    }
+    .st-key-km_ver_doclist [data-testid="stRadioGroup"] {
+        flex-direction: row; flex-wrap: nowrap; overflow-x: auto; gap: 4px;
+    }
+    .st-key-km_ver_doclist [data-testid="stRadioOption"] {
+        flex: 0 0 auto; min-height: 40px !important; padding: 5px 9px !important;
+        align-items: center !important;
+    }
+    .st-key-km_ver_doclist [data-testid="stRadioOption"] p {
+        display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        max-width: 210px; -webkit-line-clamp: 1;
+    }
+    .km-ver-aside {display: none;}
+}
+/* 再窄：版本行拆成「版本号 + 说明」「体积/哈希」「动作」三段 */
+@media (max-width: 760px) {
+    div[class*="st-key-km_ver_row_"] [data-testid="stHorizontalBlock"]:has(.km-ver-chip) {
+        flex-wrap: wrap; gap: 2px 8px;
+    }
+    /* 版本号留在说明左边，别自己单独占一行 */
+    div[class*="st-key-km_ver_row_"] [data-testid="stHorizontalBlock"]:has(.km-ver-chip)
+    > [data-testid="stColumn"]:nth-child(1) {flex: 0 0 34px !important; width: 34px !important;}
+    div[class*="st-key-km_ver_row_"] [data-testid="stHorizontalBlock"]:has(.km-ver-chip)
+    > [data-testid="stColumn"]:nth-child(2) {flex: 1 1 calc(100% - 46px) !important;}
+    div[class*="st-key-km_ver_row_"] [data-testid="stHorizontalBlock"]:has(.km-ver-chip)
+    > [data-testid="stColumn"]:nth-child(3),
+    div[class*="st-key-km_ver_row_"] [data-testid="stHorizontalBlock"]:has(.km-ver-chip)
+    > [data-testid="stColumn"]:nth-child(4) {flex: 1 1 100% !important;}
+    /* 动作按内容宽度靠右，不再摊成两条通栏长条 */
+    div[class*="st-key-km_ver_row_"] [data-testid="stHorizontalBlock"]:has(.km-ver-chip)
+    > [data-testid="stColumn"]:nth-child(4) [data-testid="stHorizontalBlock"] {
+        flex-wrap: nowrap; justify-content: flex-end;
+        width: max-content !important; margin-left: auto;
+    }
+    div[class*="st-key-km_ver_row_"] [data-testid="stHorizontalBlock"]:has(.km-ver-chip)
+    > [data-testid="stColumn"]:nth-child(4) [data-testid="stColumn"] {
+        flex: 0 0 52px !important; width: 52px !important; min-width: 52px !important;
+    }
+    div[class*="st-key-km_ver_row_"] [data-testid="stHorizontalBlock"]:has(.km-ver-chip)
+    > [data-testid="stColumn"]:nth-child(4) button {
+        width: 100% !important; min-width: 0;
+    }
+}
+/* --- 生态市场卡片：一行两列，卡片自带图标、版本与安装动作 --- */
+div[class*="st-key-eco_card_"] {
+    background: var(--ws-card); border: 1px solid var(--ws-line);
+    border-radius: 14px; padding: 13px 14px 11px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .026);
+    height: 100%; display: flex; flex-direction: column;
+}
+/* 卡内只有「一段 HTML + 按钮行」：按钮靠底，等高时下沿才齐 */
+div[class*="st-key-eco_card_"] > div > div[data-testid="stElementContainer"]:last-child {
+    margin-top: auto;
+}
+div[class*="st-key-eco_card_"] [data-testid="stVerticalBlock"] {gap: 0;}
+/* 卡内按钮一律占满该列：卡片本来就窄，按钮按内容定宽会被挤成没字的色块。
+   真正卡住宽度的是 stElementContainer —— Streamlit 对按钮这类元素默认
+   width: fit-content，只给 button 设 100% 只会相对 42px 的它自己算。 */
+div[class*="st-key-eco_card_"] [data-testid="stElementContainer"],
+div[class*="st-key-eco_card_"] [data-testid="stButton"],
+div[class*="st-key-eco_card_"] [data-testid="stBaseButton"],
+div[class*="st-key-eco_card_"] button {
+    width: 100% !important; min-width: 0 !important;
+}
+div[class*="st-key-eco_card_"] button {
+    padding-left: 6px !important; padding-right: 6px !important;
+}
+div[class*="st-key-eco_card_"] button p {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.eco-head {display: flex; align-items: center; gap: 9px; min-width: 0;}
+.eco-ico {
+    flex: 0 0 auto; width: 28px; height: 28px; border-radius: 9px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #F2F3F6; font-size: 14px; line-height: 1;
+}
+.eco-ttl {min-width: 0; display: flex; flex-direction: column; gap: 1px;}
+.eco-ttl b {
+    font-size: 12.8px; font-weight: 620; color: #1D1D1F; letter-spacing: -.01em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.eco-ttl em {
+    font-style: normal; font-size: 11px; color: #9AA0A8;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.eco-desc {
+    margin-top: 9px; font-size: 11.5px; color: #5A5F66; line-height: 1.6;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.eco-note {
+    margin-top: 5px; font-size: 10.8px; color: #9AA0A8;
+    /* 权限/工具清单比较长，单行 nowrap 会截成「query, skill, w…」，
+       给两行，仍保留省略号兜底 */
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; line-height: 1.5;
+}
+.eco-flag {
+    flex: 0 0 auto; margin-left: auto; padding: 2px 7px; border-radius: 6px;
+    background: rgba(52, 199, 89, .12); color: #1E8E3E;
+    font-size: 10.5px; font-weight: 600; letter-spacing: .01em;
+}
+.eco-ico {
+    flex: 0 0 auto; width: 28px; height: 28px; border-radius: 9px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: #F2F3F6; font-size: 14px; line-height: 1;
+}
+.eco-ttl {min-width: 0; display: flex; flex-direction: column; gap: 1px;}
+.eco-ttl b {
+    font-size: 12.8px; font-weight: 620; color: #1D1D1F; letter-spacing: -.01em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.eco-ttl em {
+    font-style: normal; font-size: 11px; color: #9AA0A8;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.eco-desc {
+    margin-top: 9px; font-size: 11.5px; color: #5A5F66; line-height: 1.6;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.eco-note {
+    margin-top: 5px; font-size: 10.8px; color: #9AA0A8;
+    /* 权限/工具清单比较长，单行 nowrap 会截成「query, skill, w…」，
+       给两行，仍保留省略号兜底 */
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; line-height: 1.5;
+}
+.eco-flag {
+    flex: 0 0 auto; margin-left: auto; padding: 2px 7px; border-radius: 6px;
+    background: rgba(52, 199, 89, .12); color: #1E8E3E;
+    font-size: 10.5px; font-weight: 600; letter-spacing: .01em;
+}
+/* --- 通用表单卡：一组控件放进一张白卡，和页面其余部分分层 --- */
+div[class*="st-key-ws_form"] {
+    background: var(--ws-card); border: 1px solid var(--ws-line);
+    border-radius: var(--ws-radius); padding: 14px 16px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .028);
+}
+/* --- 智能运营：健康度横条 + 建议动作清单 --- */
+.ops-health {
+    background: linear-gradient(180deg, #FFFFFF, #FBFCFE);
+    border: 1px solid var(--ws-line); border-radius: var(--ws-radius);
+    padding: 14px 16px 13px; box-shadow: 0 1px 2px rgba(16, 24, 40, .028);
+}
+.ops-health-head {display: flex; align-items: baseline; gap: 10px;}
+.ops-health-label {font-size: 11.5px; font-weight: 500; color: #6E6E73;}
+.ops-health-value {
+    font-size: 30px; font-weight: 640; letter-spacing: -.03em; color: #1D1D1F;
+    line-height: 1.05; font-variant-numeric: tabular-nums;
+}
+.ops-health-grade {
+    font-size: 11px; font-weight: 560; color: #5B6069;
+    background: #F3F4F7; border-radius: 6px; padding: 2px 7px;
+}
+.ops-health-bar {
+    height: 6px; border-radius: 999px; background: #EEF0F3;
+    margin: 10px 0 9px; overflow: hidden;
+}
+.ops-health-bar i {
+    display: block; height: 100%; border-radius: 999px;
+    background: linear-gradient(90deg, #F0B429, #E8871E);
+}
+.ops-health-note {font-size: 11.5px; color: #8A8F98; line-height: 1.62;}
+.ops-actions {display: flex; flex-direction: column; gap: 8px; margin-top: 2px;}
+.ops-action {
+    display: flex; gap: 11px; align-items: flex-start;
+    background: #FFFFFF; border: 1px solid var(--ws-line);
+    border-radius: 12px; padding: 11px 13px;
+}
+.ops-pill {
+    flex: 0 0 auto; font-size: 10px; font-weight: 700; letter-spacing: .04em;
+    padding: 3px 7px; border-radius: 6px; margin-top: 1px;
+}
+.ops-pill.p1 {background: #FFF1EC; color: #C2410C;}
+.ops-pill.p2 {background: #FFF7E6; color: #B45309;}
+.ops-pill.p3 {background: #F1F3F7; color: #5B6069;}
+.ops-action-body {min-width: 0;}
+.ops-action-title {font-size: 12.5px; font-weight: 600; color: #1D1D1F; line-height: 1.45;}
+.ops-action-detail {font-size: 11.5px; color: #8A8F98; line-height: 1.6; margin-top: 2px;}
+/* --- 任务中心：概览 / 分段筛选 / 行式任务卡 ---
+   只在这一页用，类名统一 tc- 前缀（task center），不碰其他菜单页的 ws-* 原语。 */
+.tc-overview {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px; margin: 2px 0 0;
+}
+.tc-stat {
+    background: var(--ws-card); border: 1px solid var(--ws-line);
+    border-radius: var(--ws-radius); padding: 10px 14px 9px; min-width: 0;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .028);
+    transition: box-shadow .22s var(--ws-ease), border-color .22s var(--ws-ease);
+}
+.tc-stat:hover {
+    box-shadow: 0 5px 16px rgba(16, 24, 40, .06);
+    border-color: rgba(60, 60, 67, .13);
+}
+.tc-stat-top {display: flex; align-items: center; gap: 6px; min-width: 0;}
+.tc-dot {
+    flex: 0 0 auto; width: 6px; height: 6px; border-radius: 999px;
+    background: #C6CAD1;
+}
+.tc-dot.queued {background: #E0A32E;}
+.tc-dot.running {background: #0A84FF;}
+.tc-dot.failed {background: #E5484D;}
+.tc-dot.done {background: #12A06B;}
+.tc-stat-label {
+    font-size: 11.5px; font-weight: 500; color: #6E6E73;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tc-stat-value {
+    font-size: 24px; font-weight: 600; letter-spacing: -.03em; line-height: 1.12;
+    color: #1D1D1F; margin-top: 4px; font-variant-numeric: tabular-nums;
+}
+.tc-stat-value.zero {color: #BFC3CA;}
+.tc-stat-note {
+    font-size: 11px; color: #8A8F98; margin-top: 2px; line-height: 1.45;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tc-stat-note.warn {color: #B4690E;}
+/* 概览下面的口径说明：一行小字，不参与卡片节奏 */
+.tc-sub {
+    font-size: 11px; color: #9AA0A9; letter-spacing: .01em;
+    font-variant-numeric: tabular-nums; margin-top: -2px;
+}
+/* 分段筛选：灰轨道 + 白色胶囊，和聊天区的模式切换用同一套语言。
+   轨道里只有状态这一个维度，计数直接写在选项上。 */
+div.st-key-tc_filter [data-testid="stButtonGroup"] {width: fit-content !important;}
+div.st-key-tc_filter [role="radiogroup"] {
+    display: inline-flex !important; width: auto !important;
+    gap: 2px !important; padding: 2px !important;
+    background: #F2F3F5 !important; border: 0 !important; border-radius: 10px !important;
+}
+div.st-key-tc_filter button[data-variant="segmented_control"] {
+    min-height: 28px !important; height: 28px !important;
+    padding: 0 12px !important; border: 0 !important; border-radius: 8px !important;
+    background: transparent !important; box-shadow: none !important; color: #6E737C !important;
+    transition: background-color .2s var(--ws-ease), box-shadow .2s var(--ws-ease) !important;
+}
+div.st-key-tc_filter button[data-variant="segmented_control"] p {
+    font-size: 12px !important; font-weight: 500 !important; color: inherit !important;
+}
+div.st-key-tc_filter button[data-variant="segmented_control"]:hover {
+    background: rgba(255, 255, 255, .65) !important;
+}
+div.st-key-tc_filter button[data-selected="true"] {
+    background: #FFFFFF !important;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .12) !important;
+}
+div.st-key-tc_filter button[data-selected="true"] p {
+    color: #1D1D1F !important; font-weight: 620 !important;
+}
+/* 刷新：工具栏末端的图标按钮，靠右沿、不占一行 */
+div.st-key-tc_refresh {display: flex !important; justify-content: flex-end !important;}
+div.st-key-tc_refresh button {
+    width: 32px !important; min-width: 32px !important;
+    height: 32px !important; min-height: 32px !important;
+    padding: 0 !important; border-radius: 9px !important;
+    border: 1px solid var(--ws-line) !important; background: #FFFFFF !important;
+    color: #6E737C !important; box-shadow: none !important;
+    transition: background-color .2s var(--ws-ease), color .2s var(--ws-ease) !important;
+}
+div.st-key-tc_refresh button:hover {background: #F7F8FA !important; color: #1D1D1F !important;}
+div.st-key-tc_refresh button p {display: none !important;}
+div.st-key-tc_refresh button [data-testid="stIconMaterial"] {font-size: 17px !important;}
+
+/* 一条任务 = 一张矮卡：标题/状态/时间一行，说明一行，进度只在需要时出现 */
+div[class*="st-key-job_row_"] {
+    background: var(--ws-card); border: 1px solid var(--ws-line);
+    border-radius: 12px; padding: 10px 12px; gap: 6px;
+    transition: border-color .2s var(--ws-ease), box-shadow .2s var(--ws-ease);
+}
+div[class*="st-key-job_row_"]:hover {
+    border-color: rgba(60, 60, 67, .14);
+    box-shadow: 0 3px 12px rgba(16, 24, 40, .045);
+}
+.tc-head {display: flex; align-items: center; gap: 8px; min-width: 0;}
+.tc-title {
+    flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; color: #1D1D1F;
+    letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tc-pill {
+    flex: 0 0 auto; font-size: 10px; font-weight: 600; padding: 2px 7px;
+    border-radius: 6px; background: #F1F3F7; color: #5B6069; letter-spacing: .01em;
+}
+.tc-pill.done {background: #E9F7F0; color: #0B7A55;}
+.tc-pill.failed {background: #FDECEC; color: #B42318;}
+.tc-pill.running {background: #E8F1FF; color: #0B5BC4;}
+.tc-pill.cancelled {background: #F4F5F7; color: #8A8F98;}
+.tc-meta {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    margin-top: 3px; font-size: 11px; color: #8A8F98;
+    font-variant-numeric: tabular-nums;
+}
+.tc-meta em {font-style: normal; color: #CFD3D9;}
+.tc-msg {
+    font-size: 11.5px; color: #7C828B; line-height: 1.5; margin-top: 3px;
+    overflow-wrap: anywhere;
+}
+.tc-msg.error {color: #B42318;}
+.tc-bar {
+    position: relative; height: 3px; border-radius: 999px; background: #EFF1F4;
+    overflow: hidden; margin-top: 9px;
+}
+.tc-bar i {
+    display: block; height: 100%; border-radius: 999px; background: #0A84FF;
+    transition: width .45s var(--ws-ease);
+}
+/* 进度还是 0 时画一条来回滑动的条，比一条空轨道更像「正在跑」 */
+.tc-bar.is-indeterminate i {width: 34%; animation: tc-slide 1.5s var(--ws-ease) infinite;}
+@keyframes tc-slide {
+    0% {transform: translateX(-105%);}
+    100% {transform: translateX(305%);}
+}
+.tc-group {
+    display: flex; align-items: baseline; gap: 7px; margin: 10px 0 -4px;
+}
+.tc-group b {font-size: 11px; font-weight: 650; color: #6E6E73; letter-spacing: .04em;}
+.tc-group span {font-size: 10.5px; color: #A9AEB6; font-variant-numeric: tabular-nums;}
+/* 折叠组：一行标题 + 次数，展开后是每条任务的一行流水 */
+.tc-count {
+    flex: 0 0 auto; font-size: 10.5px; font-weight: 600; color: #5B6069;
+    background: #F2F3F5; border-radius: 6px; padding: 2px 6px;
+    font-variant-numeric: tabular-nums; letter-spacing: .01em;
+}
+.tc-items {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+    column-gap: 22px; row-gap: 0;
+    margin-top: 6px; padding: 5px 0 1px; border-top: 1px solid var(--ws-line-soft);
+}
+/* 每条消息都不一样时改单列，行内才放得下那句话 */
+.tc-items-flat {grid-template-columns: minmax(0, 1fr);}
+.tc-item {
+    display: flex; align-items: baseline; gap: 10px; min-width: 0;
+    font-size: 11px; line-height: 1.72; color: #8A8F98;
+}
+.tc-item b {
+    flex: 0 0 40px; font-weight: 600; color: #5B6069;
+    font-variant-numeric: tabular-nums;
+}
+.tc-item span {
+    flex: 0 0 46px; text-align: right;
+    color: #A9AEB6; font-variant-numeric: tabular-nums;
+}
+.tc-item em {
+    font-style: normal; min-width: 0; color: #9AA0A9;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+div[class*="st-key-tc_grpbtn_"] {display: flex !important; justify-content: flex-start !important;}
+/* 卡片里的动作：只有文字，26px 高，右沿对齐；不做成第二排按钮条 */
+div[class*="st-key-job_row_"] [data-testid="stButton"] button {
+    min-height: 26px !important; height: 26px !important;
+    padding: 0 8px !important; border: 0 !important; border-radius: 7px !important;
+    background: transparent !important; box-shadow: none !important;
+    color: #0A66D6 !important; font-size: 11.5px !important; font-weight: 550 !important;
+    transition: background-color .18s var(--ws-ease) !important;
+}
+div[class*="st-key-job_row_"] [data-testid="stButton"] button p {
+    font-size: 11.5px !important; font-weight: 550 !important; color: inherit !important;
+}
+div[class*="st-key-job_row_"] [data-testid="stButton"] button:hover {
+    background: #F2F6FD !important;
+}
+div[class*="st-key-job_row_"] [data-testid="stButton"] button:focus:not(:active) {
+    border: 0 !important; color: #0A66D6 !important;
+}
+div[class*="st-key-tc_act_"],
+div[class*="st-key-tc_logbtn_"] {display: flex !important; justify-content: flex-end !important;}
+div[class*="st-key-tc_logbtn_"] {justify-content: flex-start !important;}
+/* 重试是这张卡上唯一想让人点的东西：浅蓝底把它和「查看日志」分开 */
+div[class*="st-key-tc_act_"] [data-testid="stButton"] button {
+    background: #EEF4FF !important; padding: 0 10px !important;
+}
+div[class*="st-key-tc_act_"] [data-testid="stButton"] button:hover {background: #E2EDFF !important;}
+div[class*="st-key-job_row_"] [data-testid="stCode"] {margin-top: 2px;}
+div[class*="st-key-job_row_"] [data-testid="stCode"] pre {
+    background: #FAFBFC !important; border: 1px solid var(--ws-line-soft) !important;
+    font-size: 11px !important; padding: 8px 10px !important; max-height: 180px;
+}
+@media (max-width: 900px) {
+    .tc-overview {grid-template-columns: repeat(2, minmax(0, 1fr));}
+}
+/* 点「问助手」后中栏会窄到 447px：4 张概览卡在这里挤成一条，
+   用容器查询而不是视口查询，卡片自己就知道该折成两列。
+   分段控件放不下时横向滚动，不把最后一项裁掉。 */
+div.st-key-workspace_view_tasks {container-type: inline-size;}
+@container (max-width: 760px) {
+    .tc-overview {grid-template-columns: repeat(2, minmax(0, 1fr));}
+    div.st-key-tc_filter [role="radiogroup"] {max-width: 100% !important; overflow-x: auto !important;}
+    div.st-key-tc_filter [role="radiogroup"]::-webkit-scrollbar {height: 0;}
+}
+
+/* --- 减弱动态效果：系统开启时全部关掉 --- */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important; scroll-behavior: auto !important;
+    }
+}
+</style>
