@@ -215,6 +215,8 @@ GET_ROUTES: tuple[Route, ...] = (
 
     Route("GET", "/frontier/roles", "_r_get_frontier_roles", 'path == "/frontier/roles"'),
 
+    Route("GET", "/openapi.json", "_r_get_openapi_json", 'path == "/openapi.json"'),
+
 )
 
 POST_ROUTES: tuple[Route, ...] = (
@@ -311,7 +313,8 @@ POST_ROUTES: tuple[Route, ...] = (
 
     Route("POST", "/memories/extract", "_r_post_memories_extract", 'parsed.path == "/memories/extract"'),
 
-    Route("POST", ("/auth/login", "/login"), "_r_post_auth_login_login", 'parsed.path in ("/auth/login", "/login")'),
+    # 注意：/auth/login 与 /login 不在这里 —— do_POST 在 _enter() 之前直接走 _handle_login（免 Bearer），
+    # 文档里由 openapi.EXTRA_OPERATIONS 补录
 
     Route("POST", ("/auth/logout", "/logout"), "_r_post_auth_logout_logout", 'parsed.path in ("/auth/logout", "/logout")'),
 

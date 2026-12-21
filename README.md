@@ -474,6 +474,8 @@ python eval.py runs                        # 历史批次
 docker compose up -d --build               # 界面 + 接口 + worker + PG + Redis
 ```
 
+> 完整接口清单（151 条路由 + 3 个免鉴权公开入口 = 160 个操作）见 `GET /openapi.json`，由 `src/http_api/routing.py` 路由表实时生成（OpenAPI 3.0.3），不会和实现漂移；离线导出：`python scripts/export_openapi.py`（默认写 `docs/openapi.json`）。下表是常用接口摘录。
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/health` | 服务状态、当前知识库、文档数、片段数、模型名 |
@@ -2224,7 +2226,8 @@ myrag_ai_starter/
 ├── scripts/
 │   ├── eval_retrieval.py      # 检索评估：纯向量 vs 混合，阈值扫描
 │   ├── download_reranker.py   # 准备重排模型（ModelScope / HF，支持续传）
-│   └── preview_nebula.py      # 星云外观预览：导出静态 HTML，配合无头截图核对
+│   ├── preview_nebula.py      # 星云外观预览：导出静态 HTML，配合无头截图核对
+│   └── export_openapi.py      # 导出 OpenAPI 3 文档（默认 docs/openapi.json）
 ├── skills/                    # 技能库：一个技能一个目录
 │   ├── doc_summary/skill.json       # 文档总结
 │   ├── doc_compare/skill.json       # 文档对比
@@ -2321,8 +2324,9 @@ myrag_ai_starter/
 │   ├── http_api/              # HTTP 接口包（原 api.py 按路由拆分）
 │   │   ├── base.py            #   HandlerBase：鉴权 / 限流 / 统一响应 / GET·POST·DELETE 分发骨架
 │   │   ├── routing.py         #   路由表：方法 + 路径模式 → 处理函数（151 条，可迭代导出）
+│   │   ├── openapi.py         #   由路由表自动生成 OpenAPI 3 文档（GET /openapi.json 与导出脚本共用）
 │   │   ├── handler.py         #   Handler：各领域路由 Mixin 的组合
-│   │   ├── routes/            #   按业务域拆分：knowledge / chat / admin / integrations / decisions / ecosystem / frontier
+│   │   ├── routes/            #   按业务域拆分：meta / knowledge / chat / admin / integrations / decisions / ecosystem / frontier
 │   │   ├── payloads.py        #   响应载荷组装（settings / models / profile）
 │   │   ├── multipart.py       #   上传表单解析
 │   │   └── server.py          #   LoggedHTTPServer + main()

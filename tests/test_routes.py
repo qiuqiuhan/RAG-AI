@@ -24,6 +24,7 @@ os.environ["REDIS_URL"] = ""
 os.environ["DATABASE_URL"] = ""
 
 from src.http_api.handler import Handler  # noqa: E402
+from src.http_api.openapi import build_spec  # noqa: E402
 from src.http_api.routing import ROUTES, iter_routes, match_route  # noqa: E402
 
 passed, failed = 0, 0
@@ -92,8 +93,53 @@ def main() -> int:
           all(match_route(v, "/definitely-not-a-route") is None for v in ("GET", "POST", "DELETE", "PUT")))
     check("未知方法返回 None", match_route("PATCH", "/documents") is None)
 
+    check_openapi(routes)
+
     print(f"\n通过 {passed} 项，失败 {failed} 项")
     return None if failed == 0 else 1
+
+
+def check_openapi(routes) -> None:
+    """OpenAPI 文档必须由路由表完整推导：每条路由都在文档里，且字段自洽。"""
+    spec = build_spec()
+    check("OpenAPI 版本为 3.0.3", spec.get("openapi") == "3.0.3", str(spec.get("openapi")))
+
+    ops: dict[tuple[str, str], dict] = {}
+    op_ids: list[str] = []
+    for tpl, methods in spec["paths"].items():
+        for m, op in methods.items():
+            ops[(m.upper(), tpl)] = op
+            op_ids.append(op.get("operationId", ""))
+    check("operationId 全局唯一且非空", len(op_ids) == len(set(op_ids)) and all(op_ids))
+
+    # 路由表每一条都能在文档里找到（"*" 映射为 {id}）
+    missing = []
+    for r in routes:
+        pats = r.pattern if isinstance(r.pattern, tuple) else (r.pattern,)
+        for p in pats:
+            tpl = p.split("*", 1)[0] + "{id}" + p.split("*", 1)[1] if "*" in p else p
+            if (r.method, tpl) not in ops:
+                missing.append((r.method, tpl))
+    check("路由表全部 1:1 进入 OpenAPI paths", not missing, str(missing[:5]))
+
+    sample = ops.get(("POST", "/query"), {})
+    check("公开接口带 bearerAuth 安全声明", sample.get("security") == [{"bearerAuth": []}])
+    check("POST 接口带通用 requestBody", "requestBody" in sample)
+    check("上传接口为 multipart", "multipart/form-data" in ops.get(("POST", "/upload"), {}).get("requestBody", {}).get("content", {}))
+    check("路径参数 {id} 已声明", any(p.get("name") == "id" and p.get("in") == "path"
+                                     for p in ops.get(("GET", "/stats/{id}"), {}).get("parameters", [])))
+    login = ops.get(("POST", "/login"), {})
+    check("免鉴权入口（登录 / 回调 / 前端日志）已补录且 security 为空",
+          login.get("security") == [] and ("POST", "/webhook/{id}") in ops and ("POST", "/client-log") in ops)
+    check("错误响应统一引用 components", "401" in sample.get("responses", {})
+          and "Error401" in spec.get("components", {}).get("responses", {}))
+    check("摘要：人工摘要优先，缺失时回退为「方法 路径」",
+          ops[("GET", "/documents")]["summary"] == "当前知识库的文档列表"
+          and ops[("GET", "/backups")]["summary"] != "")
+    check("/openapi.json 自身也在文档里", ("GET", "/openapi.json") in ops)
+    check("components 含 bearerAuth 与 Error 模型",
+          "bearerAuth" in spec["components"]["securitySchemes"]
+          and "Error" in spec["components"]["schemas"])
 
 
 if __name__ == "__main__":

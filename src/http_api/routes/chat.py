@@ -421,9 +421,6 @@ class ChatRoutes:
         )
         self._send(200, {"saved": saved})
 
-    def _r_post_auth_login_login(self, path, parsed) -> None:
-        self._handle_login()
-
     def _r_post_auth_logout_logout(self, path, parsed) -> None:
         token = (self.headers.get("Authorization") or "")[7:].strip()
         auth.drop_session(token)

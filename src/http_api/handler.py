@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .base import HandlerBase
+from .routes.meta import MetaRoutes
 from .routes.knowledge import KnowledgeRoutes
 from .routes.chat import ChatRoutes
 from .routes.admin import AdminRoutes
@@ -13,6 +14,7 @@ from .routes.frontier import FrontierRoutes
 
 
 class Handler(
+    MetaRoutes,
     KnowledgeRoutes,
     ChatRoutes,
     AdminRoutes,
