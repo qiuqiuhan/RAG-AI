@@ -1,31 +1,49 @@
-.env
+# ---------------- 依赖 / 虚拟环境 ----------------
 .venv/
+venv/
 __pycache__/
-*.pyc
-data/uploads/*
-data/chroma/*
-data/kb/
-data/knowledge_bases.json
-data/kb_state.json
-data/logs/
-data/.window-profile/
-!data/uploads/.gitkeep
-!data/chroma/.gitkeep
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---------------- 环境变量与密钥 ----------------
+# 真实密钥只放本地 .env，仓库里只留模板
+.env
+.env.local
+.env.*.local
+!.env.example
+!.env.production.example
+
+# ---------------- 运行时数据（对话、知识库、向量库、平台库、账号、备份）----
+# 这些目录由程序首次启动时自动创建，不入库
+data/*
+!data/.gitkeep
+myrag_backups/
+
+# ---------------- 模型权重（体积大，用脚本下载）----------------
 models/
-data/profile.json
-data/avatar.png
-# Agent 运行时数据：权限、审计日志、沙箱、技能覆盖、导出文件
-data/agent/
-data/exports/
-# 平台运行时：账号/会话/API Key、操作日志、缓存、任务、模型档案
-data/auth/
-data/logs/
-data/cache/
-data/jobs/
-data/models.json
-data/models_state.json
-# 平台数据库（SQLite 兜底）、评估数据集与批次
-data/platform.db
-data/platform.db-wal
-data/platform.db-shm
-data/eval/
+
+# ---------------- 日志 ----------------
+logs/
+*.log
+
+# ---------------- 前端依赖与构建缓存 ----------------
+web/node_modules/
+web/.vite/
+web/.cache/
+
+# ---------------- IDE / 系统 ----------------
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------------- 本地工具记忆 / 临时产物 ----------------
+.workbuddy/
+tools/*.log
+shots/
+*.tmp
