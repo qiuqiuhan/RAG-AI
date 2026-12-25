@@ -99,9 +99,18 @@ def main() -> int:
             return 1
         time.sleep(1.0)
 
-        print("[1] 无凭据必须被拒")
+        print("[1] 无凭据：健康检查可探活，其余必须被拒")
+        # /health 要对容器探针、监控和启停脚本开放（否则 docker healthcheck
+        # 永远 401 → 容器永远 unhealthy），但无凭据只能拿到最小存活信息。
         status, payload = call("GET", "/health")
-        check("未登录返回 401", status == 401, str(payload)[:80])
+        check("health 无凭据也能探活", status == 200 and payload.get("status") == "ok", str(payload)[:80])
+        check(
+            "health 不泄露知识库与用户细节",
+            not payload.get("user") and "knowledge_base" not in payload and "documents" not in payload,
+            str(payload)[:120],
+        )
+        status, payload = call("GET", "/documents")
+        check("无凭据读文档返回 401", status == 401, str(payload)[:80])
 
         print("\n[2] 登录换 token")
         status, payload = call(

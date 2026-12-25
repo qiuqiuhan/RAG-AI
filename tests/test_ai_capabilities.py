@@ -164,20 +164,28 @@ def test_tool_batch() -> None:
 def test_models() -> None:
     print("\n[3] 多模型：任务路由 / 回落 / 档案校验")
     ids = [item["id"] for item in models.profiles()]
-    check("至少有内置 env 档案", "env" in ids)
+    check("档案里不再有 .env 内置档案", "env" not in ids, str(ids)[:120])
 
     routes = models.routes()
     check("所有可路由任务都有键", all(t in routes for t in models.ROUTABLE_TASKS))
 
-    models.set_route("agent", "env")
-    check("设置路由生效", models.routes()["agent"] == "env")
-    check("profile_for 跟随路由", models.profile_for("agent")["id"] == "env")
+    if not ids:
+        # 一个档案都没有时：不伪造 .env 档案，active/profile 都要是空值
+        check("没有档案时 active_id 为空", models.active_id() == "")
+        check("没有档案时 profile 是空占位", models.profile().get("id") == "")
+        print("   （当前没有任何模型档案，跳过路由写入用例）")
+        return
+
+    pid = ids[0]
+    models.set_route("agent", pid)
+    check("设置路由生效", models.routes()["agent"] == pid)
+    check("profile_for 跟随路由", models.profile_for("agent")["id"] == pid)
 
     # 任务上下文：use_task 后 client()/request_kwargs() 走路由档案
     token = models.use_task("agent")
     try:
         check("当前任务被记录", models.current_task() == "agent")
-        check("request_kwargs 用路由档案", models.request_kwargs()["model"] == models.profile("env")["model"])
+        check("request_kwargs 用路由档案", models.request_kwargs()["model"] == models.profile(pid)["model"])
     finally:
         models.reset_task(token)
     check("任务上下文已复位", models.current_task() == "")
@@ -192,7 +200,7 @@ def test_models() -> None:
         check("非法档案被拒", True)
 
     try:
-        models.set_route("unknown_task", "env")
+        models.set_route("unknown_task", pid)
         check("非法任务被拒", False)
     except models.ModelError:
         check("非法任务被拒", True)
@@ -322,10 +330,15 @@ def test_api_routes() -> None:
         status, body = _request(port, "GET", "/models/routes", token=token)
         check("GET /models/routes", status == 200 and "routes" in body)
 
-        status, body = _request(port, "POST", "/models/route",
-                                {"task": "qa", "profile_id": "env"}, token=token)
-        check("POST /models/route", status == 200 and body.get("routes", {}).get("qa") == "env")
-        _request(port, "POST", "/models/route", {"task": "qa", "profile_id": ""}, token=token)
+        status, body = _request(port, "GET", "/models", token=token)
+        check("GET /models", status == 200 and "models" in body, str(body)[:200])
+        api_ids = [m.get("id") for m in (body.get("models") or [])]
+        check("接口返回的档案里没有 env", "env" not in api_ids, str(api_ids)[:120])
+        if api_ids:
+            status, body = _request(port, "POST", "/models/route",
+                                    {"task": "qa", "profile_id": api_ids[0]}, token=token)
+            check("POST /models/route", status == 200 and body.get("routes", {}).get("qa") == api_ids[0])
+            _request(port, "POST", "/models/route", {"task": "qa", "profile_id": ""}, token=token)
 
         status, body = _request(port, "GET", "/workflows", token=token)
         check("GET /workflows", status == 200 and "workflows" in body)

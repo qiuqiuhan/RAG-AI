@@ -24,7 +24,7 @@ _SEARCH_PARAMS = {
         "doc_types": {
             "type": "array",
             "items": {"type": "string",
-                      "enum": ["pdf", "word", "text", "sheet", "image"]},
+                      "enum": ["pdf", "word", "ppt", "text", "sheet", "image"]},
             "description": "限定文档类型，留空表示全部。",
         },
     },

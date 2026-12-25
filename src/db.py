@@ -106,7 +106,12 @@ CREATE TABLE IF NOT EXISTS jobs (
     detail     TEXT NOT NULL DEFAULT '',
     created    REAL NOT NULL DEFAULT 0,
     started    REAL,
-    finished   REAL
+    finished   REAL,
+    stage      TEXT NOT NULL DEFAULT '',
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    error_kind TEXT NOT NULL DEFAULT '',
+    next_attempt REAL
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created);
 CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id);
@@ -247,6 +252,22 @@ CREATE TABLE IF NOT EXISTS usage_quotas (
     enabled         INTEGER NOT NULL DEFAULT 1,
     updated         REAL NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS chunk_parents (
+    id           TEXT PRIMARY KEY,          -- <document_id>_p<index>
+    kb_id        TEXT NOT NULL DEFAULT '',
+    document_id  TEXT NOT NULL DEFAULT '',
+    parent_index INTEGER NOT NULL DEFAULT 0,
+    title        TEXT NOT NULL DEFAULT '',
+    section      TEXT NOT NULL DEFAULT '',
+    section_path TEXT NOT NULL DEFAULT '',
+    page         INTEGER NOT NULL DEFAULT 0,
+    modality     TEXT NOT NULL DEFAULT '',
+    chunks       INTEGER NOT NULL DEFAULT 0, -- 这个父块覆盖了几片子块
+    chars        INTEGER NOT NULL DEFAULT 0,
+    text         TEXT NOT NULL DEFAULT '',
+    created      REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_parent_doc ON chunk_parents(kb_id, document_id);
 """
 
 _TABLES = (
@@ -258,6 +279,7 @@ _TABLES = (
     "jobs",
     "eval_runs",
     "document_versions",
+    "chunk_parents",
     "knowledge_summaries",
     "kg_entities",
     "kg_relations",

@@ -22,7 +22,7 @@ import time
 import uuid
 from typing import Iterable
 
-from src import db, telemetry
+from src import db
 from src.config import MEMORY_TOP_K
 
 KINDS = ("fact", "preference", "profile", "summary")

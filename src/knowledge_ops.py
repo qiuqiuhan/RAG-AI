@@ -23,7 +23,7 @@ import time
 from datetime import date, datetime
 from pathlib import Path
 
-from src import access, kb, oplog
+from src import access, oplog
 from src.config import (
     CHUNK_SIZE,
     KB_DIR,

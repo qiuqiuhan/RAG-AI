@@ -1,9 +1,9 @@
 """多模型配置：DeepSeek / 任意 OpenAI 兼容端点 / 本地 Ollama。
 
-为什么要有「档案」这一层：`.env` 只能表达一个模型，而实际使用中经常要在
-「便宜快的云端模型」和「内网本地模型」之间切换（涉密文档只能走本地）。
-档案存在 `data/models.json`，当前选择存在 `data/models_state.json`，
-切换后下一次提问就生效，不用重启服务。
+为什么要有「档案」这一层：实际使用中经常要在「便宜快的云端模型」和
+「内网本地模型」之间切换（涉密文档只能走本地）。
+档案**只**存在 `data/models.json`（不再从 `.env` 拼一个内置档案），
+当前选择存在 `data/models_state.json`，切换后下一次提问就生效，不用重启服务。
 
 所有调用方（RAG / 追问改写 / Agent 循环）统一走 `chat_model()`（LangChain
 `ChatOpenAI`，由 src.langchain_llm 构造）或 `request_kwargs()` 取当前档案，
@@ -26,7 +26,6 @@ from src.config import (
     EMBEDDING_MODEL,
     LLM_API_KEY,
     LLM_BASE_URL,
-    LLM_MODEL,
     LLM_PROVIDER,
     MODELS_CONFIG,
     MODELS_STATE,
@@ -39,8 +38,6 @@ from src.config import (
 )
 
 _LOCK = threading.RLock()
-
-ENV_PROFILE_ID = "env"
 
 
 class ModelError(RuntimeError):
@@ -63,35 +60,36 @@ def _write(path, payload) -> None:
     tmp.replace(path)
 
 
-def _env_profile() -> dict:
-    return {
-        "id": ENV_PROFILE_ID,
-        "label": f"{LLM_MODEL}（.env 默认）",
-        "kind": "openai",
-        "base_url": LLM_BASE_URL,
-        "api_key": LLM_API_KEY,
-        "model": LLM_MODEL,
-        "temperature": 0.2,
-        # DeepSeek 默认关掉思考链，避免长文档总结时 token 翻倍
-        "extra_body": {"thinking": {"type": "disabled"}}
-        if LLM_PROVIDER == "deepseek"
-        else {},
-        "builtin": True,
-    }
+# 一个档案都没有时的占位对象：字段与真实档案一致，取值全空。
+# 用它兜底而不是拿 .env 里的 LLM_* 临时拼一个假档案，
+# 这样「一个模型都没配」会在构造客户端时明确报错，
+# 而不是界面显示 A、实际却偷偷用了环境变量里的模型。
+EMPTY_PROFILE = {
+    "id": "",
+    "label": "未配置模型",
+    "kind": "openai",
+    "base_url": "",
+    "model": "",
+    "temperature": 0.2,
+    "extra_body": {},
+    "api_key": "",
+}
 
 
 def profiles() -> list[dict]:
-    """内置 env 档案 + 用户自定义档案。"""
-    items = [item for item in _read(MODELS_CONFIG, []) if isinstance(item, dict)]
-    return [_env_profile()] + items
+    """全部模型档案：只来自 data/models.json，不再有任何内置/env 档案。"""
+    return [item for item in _read(MODELS_CONFIG, []) if isinstance(item, dict)]
 
 
 def profile(profile_id: str | None = None) -> dict:
+    items = profiles()
     pid = profile_id or active_id()
-    for item in profiles():
+    for item in items:
         if item.get("id") == pid:
             return item
-    return _env_profile()
+    # 指定的档案不存在（比如刚被删掉）：退到列表里的第一个；
+    # 一个档案都没有就返回空占位，由调用方给出「请先添加模型」的提示。
+    return items[0] if items else dict(EMPTY_PROFILE)
 
 
 def active_id() -> str:
@@ -100,20 +98,27 @@ def active_id() -> str:
     if not isinstance(state, dict) or not state.get("active"):
         state = _read(MODELS_STATE, {})
     pid = state.get("active") if isinstance(state, dict) else None
-    known = {item["id"] for item in profiles()}
+    items = profiles()
+    known = {item["id"] for item in items}
     if pid and pid in known:
         return pid
     if DEFAULT_MODEL_PROFILE and DEFAULT_MODEL_PROFILE in known:
         return DEFAULT_MODEL_PROFILE
-    return ENV_PROFILE_ID
+    return items[0]["id"] if items else ""
+
+
+def _store_active(profile_id: str) -> None:
+    """数据库 + 文件各写一份当前选择（文件那份给老版本回滚用）。"""
+    db.set_setting("models_state", {"active": profile_id})
+    file_state = _read(MODELS_STATE, {})
+    file_state["active"] = profile_id
+    _write(MODELS_STATE, file_state)
 
 
 def set_active(profile_id: str) -> None:
     if profile_id not in {item["id"] for item in profiles()}:
         raise ModelError(f"没有这个模型档案：{profile_id}")
-    db.set_setting("models_state", {"active": profile_id})
-    # 文件同步写一份：老版本回滚时还能读到当前选择
-    _write(MODELS_STATE, {"active": profile_id})
+    _store_active(profile_id)
 
 
 def save_profile(payload: dict) -> dict:
@@ -121,8 +126,6 @@ def save_profile(payload: dict) -> dict:
     pid = str(payload.get("id") or "").strip()
     if not pid:
         raise ModelError("档案 id 不能为空。")
-    if pid == ENV_PROFILE_ID:
-        raise ModelError("env 是内置档案，请新建一个而不是覆盖它。")
 
     with _LOCK:
         items = [item for item in _read(MODELS_CONFIG, []) if isinstance(item, dict)]
@@ -164,16 +167,20 @@ def save_profile(payload: dict) -> dict:
 
 
 def delete_profile(profile_id: str) -> None:
-    if profile_id == ENV_PROFILE_ID:
-        raise ModelError("内置档案不能删除。")
     with _LOCK:
         items = [item for item in _read(MODELS_CONFIG, []) if isinstance(item, dict)]
         kept = [item for item in items if item.get("id") != profile_id]
         if len(kept) == len(items):
             raise ModelError("档案不存在。")
         _write(MODELS_CONFIG, kept)
-    if active_id() == profile_id:
-        set_active(ENV_PROFILE_ID)
+        # 删掉的正好是当前在用的那个：切到剩下的第一个；一个不剩就清空选择，
+        # 免得留下一个指向「已经不存在的档案」的脏状态。
+        state = db.get_setting("models_state", None)
+        if not isinstance(state, dict) or not state.get("active"):
+            state = _read(MODELS_STATE, {})
+        stored = state.get("active") if isinstance(state, dict) else ""
+        if stored == profile_id:
+            _store_active(kept[0]["id"] if kept else "")
 
 
 def _resolve_profile_id(profile_id: str | None) -> str:
@@ -211,7 +218,7 @@ def chat_model(
 def request_kwargs(stream: bool = False, profile_id: str | None = None) -> dict:
     item = profile(_resolve_profile_id(profile_id))
     kwargs = {
-        "model": item.get("model") or LLM_MODEL,
+        "model": str(item.get("model") or ""),
         "temperature": float(item.get("temperature", 0.2) or 0.2),
         "stream": stream,
     }
@@ -227,14 +234,14 @@ def describe(profile_id: str | None = None) -> str:
 
 
 def current_model_name() -> str:
-    return str(profile().get("model") or LLM_MODEL)
+    return str(profile().get("model") or "")
 
 
 def stats() -> dict:
     items = profiles()
     return {
         "total": len(items),
-        "custom": max(0, len(items) - 1),
+        "custom": len(items),
         "active": active_id(),
         "active_label": describe(),
         "active_model": current_model_name(),
@@ -438,8 +445,8 @@ def capability_config(capability: str | None = None) -> dict:
         "llm": {
             "kind": "llm",
             "label": CAPABILITY_LABEL["llm"],
-            "model": str(llm_item.get("model") or LLM_MODEL),
-            "source": f"profile:{llm_item.get('id')}",
+            "model": str(llm_item.get("model") or ""),
+            "source": f"profile:{llm_item.get('id')}" if llm_item.get("id") else "",
             "enabled": llm_enabled,
             "switchable": True,
             "provider": str(llm_item.get("kind") or LLM_PROVIDER or "openai"),

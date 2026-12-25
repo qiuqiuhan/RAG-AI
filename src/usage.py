@@ -128,13 +128,6 @@ def user_total(user_id: str, period: str = "month") -> dict:
 
 # ---------------------------- 配额 ----------------------------
 
-_QUOTA_COLS = {
-    "requests_limit": int,
-    "tokens_limit": int,
-    "cost_limit": float,
-    "enabled": bool,
-}
-
 
 def get_quota(user_id: str) -> dict:
     row = db.one("SELECT * FROM usage_quotas WHERE user_id = ?", (user_id,))

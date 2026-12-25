@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -54,9 +55,12 @@ from src.config import (
 from src.retriever import get_bm25, resolve_kb_scope, retrieve, tokenize
 from src.vector_store import get_collection, index_revision
 from src.retrieval_result import (
-    EVIDENCE_GRAPH, EVIDENCE_MULTIMODAL,
-    STATUS_OK, STATUS_LOW_CONFIDENCE, STATUS_SKIPPED,
-    RetrievalResult, infer_status, score_of,
+    EVIDENCE_GRAPH,
+    EVIDENCE_MULTIMODAL,
+    STATUS_SKIPPED,
+    RetrievalResult,
+    infer_status,
+    score_of,
 )
 
 # 界面下拉用：key -> 说明。顺序即推荐顺序，auto 放第一个。
@@ -282,6 +286,9 @@ def plan_for(query: str, mode: str = "", use_llm: bool | None = None) -> tuple[l
 # 而无关片段 0.001 的情况），拿绝对值卡阈值会把好证据误杀；
 # 余弦相似度的语义稳定得多（相关 0.45+，不相关 0.2~0.33）。
 SIM_FLOOR = 0.34
+# 重排分底线：cross-encoder 的打分才是「这段到底答不答得上」，
+# 余弦相似度对中文泛问句普遍虚高（无关内容也能到 0.46），不能当相关性判据。
+RERANK_FLOOR = float(os.getenv("RERANK_FLOOR", "0.05"))
 
 def _sim(hit: dict) -> float:
     try:
@@ -902,29 +909,112 @@ def _flat(text: str) -> str:
     return "".join(str(text or "").split())
 
 
+# 去重口径：只有「同一份证据」才收敛。
+# 短片段是长子串这件事本身不构成重复 —— 标题块（「SC-55 使用手册」）、
+# 章节名（「保修政策」）天生就是正文的子串，按子串丢会把 top_k 吃空。
+DEDUPE_MIN_CHARS = 40   # 短于此的片段（标题 / 页眉 / 一句结论）一律单独保留
+DEDUPE_MIN_COVER = 0.6  # 短片段至少要占长片段六成内容，才可能是同一段的两种写法
+
+
+def _doc_key(hit: dict) -> tuple[str, str]:
+    meta = hit.get("metadata") or {}
+    return str(hit.get("kb_id") or meta.get("kb_id") or ""), str(meta.get("document_id") or "")
+
+
+def _same_document(left: dict, right: dict) -> bool:
+    """同一文档才可能是同一份证据；缺 document_id 的补充证据不靠它判定。"""
+    left_kb, left_doc = _doc_key(left)
+    right_kb, right_doc = _doc_key(right)
+    if not left_doc or not right_doc:
+        return True
+    if left_doc != right_doc:
+        return False
+    return not left_kb or not right_kb or left_kb == right_kb
+
+
+def _span(hit: dict) -> tuple[int, int] | None:
+    """片段在文档里的位置区间：父窗口用 parent_span，未扩窗的用单个 chunk_index。"""
+    meta = hit.get("metadata") or {}
+    span = str(meta.get("parent_span") or "")
+    if span:
+        left, _, right = span.partition("-")
+        if left.strip().isdigit() and right.strip().isdigit():
+            return int(left), int(right)
+    try:
+        index = int(meta.get("chunk_index"))
+    except (TypeError, ValueError):
+        return None
+    return index, index
+
+
+def _covers(outer: tuple[int, int], inner: tuple[int, int]) -> bool:
+    return outer[0] <= inner[0] and inner[1] <= outer[1]
+
+
+def _same_evidence(
+    candidate: dict, existing: dict, candidate_text: str, existing_text: str
+) -> bool:
+    """两条命中是不是同一份证据。
+
+    判定顺序：文本完全相同 → 同文档 + 位置区间互相包含（父窗口 vs 子块）→
+    文本包含且覆盖度足够。刻意不做「短文本是长子串就丢」：
+    那是标题块被正文吃掉的直接原因。
+    """
+    if candidate_text == existing_text:
+        # 正文一字不差就是同一份证据：多留一份只会白占 prompt 与 top_k，
+        # 引用的内容也不会因为换了个文档名而变得更多
+        return True
+    if not _same_document(candidate, existing):
+        return False
+
+    left, right = _span(candidate), _span(existing)
+    if left and right:
+        # 父窗口包含子块 → 同一段原文的两种粒度，留更完整的那个
+        return _covers(left, right) or _covers(right, left)
+
+    short, long = (candidate_text, existing_text)
+    if len(short) > len(long):
+        short, long = long, short
+    if short not in long:
+        return False
+    if len(short) < DEDUPE_MIN_CHARS:
+        return False
+    return len(short) >= len(long) * DEDUPE_MIN_COVER
+
+
 def dedupe(hits: list[dict], top_k: int) -> list[dict]:
-    """父窗口会把相邻命中的文本扩成互相包含的版本，这里按「包含即同一条」收敛。"""
+    """按「同一份证据」收敛，然后截到 top_k。
+
+    旧实现只要短片段是已保留长片段的子串就整条丢掉，于是「SC-55 使用手册」
+    （10 字）和「保修政策」（4 字）这两个标题块被正文（70 字）吃掉，
+    top_k=4 只回 1 条。现在只因为「文本相同 / 位置区间互相包含 /
+    覆盖度六成以上的文本包含」这三种情况合并，且都要求同一份文档。
+    """
     kept: list[dict] = []
-    kept_flat: list[str] = []
+    kept_text: list[str] = []
     for hit in hits:
         text = _flat(hit.get("text"))
         if not text:
             continue
-        skip = False
-        for index, existing in enumerate(kept_flat):
-            if text and (text in existing or (len(existing) > 80 and existing in text)):
-                # 新版本更长且分数不低：用更完整的替换掉旧的
-                if len(text) > len(existing) and float(hit.get("score") or 0) >= float(
-                    kept[index].get("score") or 0
-                ) * 0.9:
-                    kept[index] = hit
-                    kept_flat[index] = text
-                skip = True
-                break
-        if skip:
+
+        merged = False
+        for index, existing_text in enumerate(kept_text):
+            if not _same_evidence(hit, kept[index], text, existing_text):
+                continue
+            current = kept[index]
+            # 新版本更长且分数没明显更低：用更完整的替换掉旧的（父窗口 vs 子块）
+            if len(text) > len(existing_text) and float(hit.get("score") or 0) >= float(
+                current.get("score") or 0
+            ) * 0.9:
+                kept[index] = hit
+                kept_text[index] = text
+            merged = True
+            break
+        if merged:
             continue
+
         kept.append(hit)
-        kept_flat.append(text)
+        kept_text.append(text)
         if len(kept) >= top_k:
             break
     return kept
@@ -1028,16 +1118,25 @@ def _hybrid(
     min_score: float | None,
     candidates: int | None = None,
     pool: bool = True,
+    queries: list[str] | None = None,
 ) -> list[dict]:
     """混合召回。
 
     pool=True 时先拿「不过滤」的候选池，再由本层用余弦门槛筛选：
     retriever 内部的阈值是重排分，尺度不稳（见 SIM_FLOOR 的说明），
     高级模式的取舍必须自己来做。
+
+    queries 是查询理解层拆出来的子查询：每一条都独立走向量 + BM25，
+    全部进同一个 RRF。多主题问题（「A 和 B 分别怎么配」）这样召回的覆盖率
+    明显高于把它们塞进一句话。
     """
+    # pool=True 要按 2*top_k 去取：后面还有阈值过滤、多模态补充和去重三道关，
+    # 只按 top_k 取回 4 条，去重掉一条就永远凑不满 4 条。retrieve 的
+    # enforce_final_k 会把条数夹在 3~8 之间，要 2*top_k 也不会失控。
+    fetch = max(int(top_k), 1) * (2 if pool else 1)
     raw = retrieve(
         query,
-        top_k=top_k,
+        top_k=fetch,
         document_ids=document_ids,
         filters=filters,
         kb_id=kb_id,
@@ -1045,6 +1144,7 @@ def _hybrid(
         # -1 = 不做阈值过滤，把决策留给 select_evidence
         min_score=-1 if pool else min_score,
         candidates=candidates or HYBRID_CANDIDATES,
+        queries=queries,
     )
     if not pool:
         return raw
@@ -1081,17 +1181,23 @@ def retrieve_advanced(
     kb_ids: list[str] | None = None,
     min_score: float | None = None,
     use_llm: bool | None = None,
+    queries_arg: list[str] | None = None,
 ) -> dict:
     """按指定架构检索。返回 hits 与可解释的 trace。
 
     hits 的形态与 ``retriever.retrieve()`` 完全一致，上层（rag / api / agent）
     不需要区分走的是哪条链。
+
+    queries 是查询理解层给出的「主问句 + 子问题」。只影响召回宽度，
+    不改变各模式自己的判定逻辑（GraphRAG 认实体、CRAG 判覆盖率仍按主问句来）。
     """
     started = time.perf_counter()
     plan, info = plan_for(query, mode, use_llm)
     mode = normalize_mode(mode)
     trace: list[dict] = []
     queries = [query]
+    # 子查询单独一份：queries 这个变量下面要留给 CRAG 记录「试过哪些问法」
+    plan_queries = [str(q).strip() for q in (queries_arg or []) if str(q or "").strip()] or [query]
 
     def step(name: str, label: str, detail: str, mark: float, **extra) -> None:
         trace.append(
@@ -1162,6 +1268,7 @@ def retrieve_advanced(
             kb_id=kb_id,
             kb_ids=kb_ids,
             min_score=min_score,
+            queries=plan_queries,
         )
     else:
         hits = _hybrid(
@@ -1174,6 +1281,7 @@ def retrieve_advanced(
             min_score=min_score,
             # basic 是回归基线：必须一字不差地沿用原来的阈值行为
             pool=mode != "basic",
+            queries=plan_queries,
         )
 
     mark = time.perf_counter()
@@ -1205,6 +1313,8 @@ def retrieve_advanced(
                     kb_ids=kb_ids,
                     # 重检不看用户阈值：目的是「换个问法把漏掉的捞回来」，宁多勿少
                     min_score=None,
+                    # 纠错这条链只换主问法，不再叠加子查询，免得候选池被越滚越大
+                    queries=[alt],
                 )
                 hits = merge_hits([hits, more])
                 verdict = assess(query, hits)
@@ -1243,7 +1353,26 @@ def retrieve_advanced(
         if expanded:
             step("parent", "父子检索 · 上下文扩窗", f"{expanded} 条片段扩展为父窗口", mark)
 
-    hits = dedupe(hits, top_k)
+    # basic 是回归基线：hits 必须与 retrieve() 逐条一致（见 README 的「basic 是回归基线」）。
+    # 它的计划只有 ["hybrid"]，没有父窗口 / 多模态 / 图谱补充证据需要收敛，
+    # 再跑一遍 dedupe 只会把标题块吃掉、把基线打破。
+    if mode != "basic":
+        hits = dedupe(hits, top_k)
+
+    # 统一相关性出口：前面的 CRAG 重检为了「不漏」会放宽阈值（min_score=None），
+    # 捞回来的噪声也一并进了候选。这里用重排分做最后一道闸 ——
+    # 全部命中都带重排分且最高分仍低于底线，说明这批证据根本答不上这个问题，
+    # 与其把 0.02 分的片段当依据让模型硬编，不如老实返回「未找到」。
+    if hits and "graph" not in plan:
+        rerank_scores = [
+            float((hit.get("scores") or {}).get("rerank"))
+            for hit in hits
+            if (hit.get("scores") or {}).get("rerank") is not None
+        ]
+        if len(rerank_scores) == len(hits) and rerank_scores and max(rerank_scores) < RERANK_FLOOR:
+            low_confidence = True
+            hits = []
+
     status = infer_status(
         hits,
         low_confidence=low_confidence,

@@ -24,7 +24,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import shutil
 import tarfile
 import tempfile
@@ -41,7 +40,6 @@ from src.config import (
     ENV_FILE,
 )
 
-MANIFEST = "manifest.json"
 _PREFIX = "myrag-"
 log = logging.getLogger("myrag.backup")
 

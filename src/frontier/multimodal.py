@@ -35,7 +35,10 @@ IMAGE_SUFFIXES = {"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"}
 SHEET_SUFFIXES = {"csv", "xlsx", "xlsm", "xls"}
 AUDIO_SUFFIXES = {"wav", "mp3", "m4a", "flac", "ogg"}
 VIDEO_SUFFIXES = {"mp4", "avi", "mov", "mkv", "webm"}
-DOC_SUFFIXES = {"txt", "md", "markdown", "pdf", "docx", "doc", "json", "jsonl"}
+DOC_SUFFIXES = {
+    "txt", "md", "markdown", "pdf", "docx", "docm", "doc",
+    "pptx", "pptm", "ppt", "json", "jsonl",
+}
 
 
 def _has(module: str) -> bool:

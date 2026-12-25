@@ -11,9 +11,9 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from src.config import MAX_UPLOAD_MB
+from src.config import CODE_SUFFIXES, MAX_UPLOAD_MB
 from src import kb
-from src.chunker import chunk_blocks, current_strategy
+from src.chunker import chunk_blocks, explicit_strategy, profile_for
 from src.document_loader import load_blocks, summarize
 from src.vector_store import (
     add_chunks,
@@ -21,6 +21,7 @@ from src.vector_store import (
     count_chunks,
     delete_chunks,
     delete_document_vectors,
+    delete_parents,
     index_fingerprint,
     reset_collection,
     purge_stale_collections,
@@ -30,13 +31,17 @@ from src.versions import doc_key_for
 _KIND_BY_SUFFIX = {
     "pdf": "pdf",
     "docx": "word",
+    "docm": "word",
     "doc": "word",
+    "pptx": "ppt",
+    "pptm": "ppt",
+    "ppt": "ppt",
     "xlsx": "sheet",
     "xlsm": "sheet",
     "xls": "sheet",
     "csv": "sheet",
-    "md": "text",
-    "markdown": "text",
+    "md": "markdown",
+    "markdown": "markdown",
     "txt": "text",
     "png": "image",
     "jpg": "image",
@@ -50,6 +55,8 @@ _KIND_BY_SUFFIX = {
 
 def doc_type(name: str) -> str:
     suffix = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if f".{suffix}" in CODE_SUFFIXES:
+        return "code"  # 源码按函数/类切，参数与正文档位不同
     return _KIND_BY_SUFFIX.get(suffix, "text")
 
 
@@ -109,8 +116,26 @@ def _check_size(content: bytes, name: str) -> None:
         raise ValueError(f"{name} 是空文件。")
 
 
+def _notify(progress, stage: str, message: str) -> None:
+    """阶段上报：把「到哪一步了」告诉调用方（任务队列用它刷状态）。
+
+    上报失败绝不能影响入库本身 —— 任务中心少一跳进度是可接受的，
+    文档没进去是不可接受的。
+    """
+    if progress is None:
+        return
+    try:
+        progress(stage, message)
+    except Exception:
+        pass
+
+
 def _index_document(
-    name: str, content: bytes, previous: dict | None = None, kb_id: str | None = None
+    name: str,
+    content: bytes,
+    previous: dict | None = None,
+    kb_id: str | None = None,
+    progress=None,
 ) -> dict:
     """解析并写入向量库，返回登记信息（不负责落盘与登记）。
 
@@ -119,12 +144,27 @@ def _index_document(
     """
     _check_size(content, name)
     target = kb_id or kb.active_kb_id()
+    kind = doc_type(name)
+    # 一个逻辑文档的稳定身份：改名不断链，内容更新版本号 +1
+    doc_key = str((previous or {}).get("doc_key") or doc_key_for(name))
+    version = int((previous or {}).get("version") or 0) + 1
+    created_at = str((previous or {}).get("created_at") or "")
 
-    strategy = current_strategy()
-    blocks = load_blocks(name, content)
-    chunks = chunk_blocks(blocks, strategy=strategy)
+    _notify(progress, "parsing", "解析文本、表格与图片")
+    # 传 kb_id 才会把 OCR 过的原图另存进这个库的 assets/images：
+    # 识别文本与原图一一对应，引用命中时才能回看「这行字在图里长什么样」
+    blocks = load_blocks(name, content, kb_id=target)
+
+    _notify(progress, "chunking", "切片")
+    # 不同文档用不同参数：PDF 按标题切、表格按表切、代码按函数切。
+    # 用户如果自己在设置里选过策略，以用户的选择为准。
+    profile = profile_for(kind)
+    strategy = explicit_strategy() or profile["strategy"]
+    chunks = chunk_blocks(blocks, strategy=strategy, profile=profile)
     if not chunks:
         raise ValueError("没有从文件中提取到文字。扫描版 PDF 或图片可能需要 OCR。")
+    # 父块由 chunker 挂在第一个片段上，取出来后单独落库
+    parents = chunks[0].pop("_parents", []) if chunks else []
 
     # 用内容哈希做 id：同一份文件改名后再传不会产生重复向量
     document_id = hashlib.sha256(content).hexdigest()[:16]
@@ -132,11 +172,13 @@ def _index_document(
     # 同名文件内容变了：先删掉旧 id 的向量，避免「一份文件两套片段」
     if previous and previous.get("id") and previous["id"] != document_id:
         delete_document_vectors(previous["id"], kb_id=target)
+        delete_parents(previous["id"], kb_id=target)
     delete_document_vectors(document_id, kb_id=target)
+    delete_parents(document_id, kb_id=target)
 
     modality = _dominant_modality(blocks)
     indexed_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-    kind = doc_type(name)
+    _notify(progress, "embedding", f"向量化 {len(chunks)} 个片段")
     count = add_chunks(
         chunks,
         document_id,
@@ -145,16 +187,30 @@ def _index_document(
             "doc_type": kind,
             "indexed_at": indexed_at[:10],
             "modality": modality,
+            "kb_id": target,
+            "doc_key": doc_key,
+            "version": version,
+            "created_at": created_at or indexed_at,
+            "strategy": strategy,
+            "profile": f"{profile['size']}/{profile['overlap']}/{profile['max_size']}",
+            # 治理维度跟着片段走：部门/项目/密级/状态由标签推导，
+            # 检索时才能按「只看财务部的、只看已发布的」收窄范围
+            "tags": list((previous or {}).get("tags") or []),
+            "folder": str((previous or {}).get("folder") or ""),
         },
         kb_id=target,
+        parents=parents,
     )
 
     return {
         "id": document_id,
         # 逻辑文档 id：内容更新时由 old entry 传下来，改名也不会断开版本链
-        "doc_key": str((previous or {}).get("doc_key") or doc_key_for(name)),
+        "doc_key": doc_key,
+        "version": version,
+        "created_at": created_at or indexed_at,
         "name": name,
         "chunks": count,
+        "parents": len(parents),
         "size": f"{len(content) / 1024:.1f} KB",
         "size_bytes": len(content),
         "pages": len({b.get("page") for b in blocks if b.get("page")}),
@@ -180,7 +236,9 @@ def _dominant_modality(blocks: list[dict]) -> str:
     return "text"
 
 
-def _store(name: str, content: bytes, kb_id: str | None = None) -> dict:
+def _store(
+    name: str, content: bytes, kb_id: str | None = None, progress=None
+) -> dict:
     """去重 / 覆盖判断 + 落盘 + 登记。显式 kb_id 时全程只操作该库。"""
     _check_size(content, name)
     target = kb_id or kb.active_kb_id()
@@ -202,7 +260,7 @@ def _store(name: str, content: bytes, kb_id: str | None = None) -> dict:
     same_name = next((x for x in items if x["name"] == name), None)
     previous = same_name or same_content
 
-    entry = _index_document(name, content, previous=previous, kb_id=target)
+    entry = _index_document(name, content, previous=previous, kb_id=target, progress=progress)
 
     # 内容被替换前，先把旧版本的文件副本和元数据存下来（只留快照，不动向量）
     if previous and previous.get("id") and previous["id"] != entry["id"]:
@@ -278,9 +336,28 @@ def _after_store(kb_id: str, entry: dict, status: str) -> None:
         pass
 
 
-def ingest_uploaded_file(uploaded_file, kb_id: str | None = None) -> dict:
-    """接收 Streamlit 的 UploadedFile 对象。"""
-    result = _store(uploaded_file.name, uploaded_file.getvalue(), kb_id=kb_id)
+def ingest_uploaded_file(uploaded_file, kb_id: str | None = None, progress=None) -> dict:
+    """接收带 name / getvalue() 的上传对象（HTTP 上传与后台任务共用）。
+
+    progress(stage, message) 可选：后台任务用它把「解析中 / 切片中 /
+    向量化中」写进任务状态，同步上传时传 None 即可。
+    """
+    result = _store(uploaded_file.name, uploaded_file.getvalue(), kb_id=kb_id, progress=progress)
+    entry = result["entry"]
+    return {
+        "id": entry["id"],
+        "chunks": entry["chunks"],
+        "name": entry["name"],
+        "status": result["status"],
+        "message": result["message"],
+        "parsed": entry.get("parsed") or {},
+        "strategy": entry.get("strategy") or "paragraph",
+    }
+
+
+def ingest_bytes(name: str, content: bytes, kb_id: str | None = None, progress=None) -> dict:
+    """直接导入一段字节内容（远程复制、集成写入等无需临时文件的场景）。"""
+    result = _store(name, content, kb_id=kb_id, progress=progress)
     entry = result["entry"]
     return {
         "id": entry["id"],
@@ -325,6 +402,119 @@ def list_documents(kb_id: str | None = None) -> list[dict]:
 
 def current_fingerprint() -> str:
     return index_fingerprint()
+
+
+# 允许下载的原始文件后缀：注册表里的 path 只认这些，挡住「登记一个 .env 再下载」
+_DOWNLOAD_SUFFIXES = {
+    ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".csv", ".txt",
+    ".md", ".html", ".htm", ".json", ".xml", ".yaml", ".yml", ".log", ".rtf",
+    ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff",
+}
+
+
+def _within(path: Path, root: Path) -> bool:
+    """path 是否真的在 root 目录内（都先解析成真实路径，防符号链接绕过）。"""
+    try:
+        real = path.resolve(strict=True)
+        base = root.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return False
+    return real == base or base in real.parents
+
+
+def resolve_document_file(document_id: str, kb_id: str | None = None) -> dict:
+    """按文档 id 找到磁盘上的原始文件，返回 {path, name, size, mime}。
+
+    安全约束（三条都要过，缺一条就拒绝）：
+    1. 只在**登记表**里找 document_id，不接收外部传入的路径；
+    2. 真身必须落在该库 uploads 目录内 —— 否则登记表一旦被改成
+       `../../etc/passwd` 或绝对路径，这里就成了任意文件读取；
+    3. 后缀必须在白名单里，防止把配置/密钥文件登记进来当附件下载。
+    """
+    target_id = str(document_id or "").strip()
+    if not target_id:
+        raise FileNotFoundError("文档不存在。")
+
+    # 先查指定库，再退化为全库扫描（跨库检索给的引用里只带 document_id）
+    candidates: list[str] = []
+    if kb_id:
+        candidates.append(kb_id)
+    try:
+        candidates.extend(
+            str(item.get("id"))
+            for item in kb.list_all_knowledge_bases()
+            if str(item.get("id")) and str(item.get("id")) not in candidates
+        )
+    except Exception:
+        pass
+    if not candidates:
+        candidates.append(kb.active_kb_id())
+
+    for owner in candidates:
+        entry = next(
+            (item for item in _read_registry(owner) if item.get("id") == target_id),
+            None,
+        )
+        if not entry:
+            continue
+
+        raw_path = str(entry.get("path") or "")
+        name = str(entry.get("name") or Path(raw_path).name or f"{target_id}.bin")
+        suffix = Path(name).suffix.lower()
+        if suffix not in _DOWNLOAD_SUFFIXES:
+            raise PermissionError("该文档格式不支持下载。")
+
+        if not raw_path:
+            raise FileNotFoundError("原始文件不在本地（可能只导入了解析结果）。")
+
+        path = Path(raw_path)
+        if not _within(path, _upload_dir(owner)):
+            raise PermissionError("文件路径不在知识库目录内，已拒绝。")
+
+        return {
+            "path": str(path.resolve()),
+            "name": name,
+            "size": path.stat().st_size,
+            "mime": _mime_of(suffix),
+            "kb_id": owner,
+        }
+
+    raise FileNotFoundError("文档不存在或已被删除。")
+
+
+_MIME_BY_SUFFIX = {
+    ".pdf": "application/pdf",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".csv": "text/csv; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".json": "application/json",
+    ".xml": "application/xml",
+    ".yaml": "text/yaml; charset=utf-8",
+    ".yml": "text/yaml; charset=utf-8",
+    ".log": "text/plain; charset=utf-8",
+    ".rtf": "application/rtf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".bmp": "image/bmp",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+}
+
+
+def _mime_of(suffix: str) -> str:
+    """一律 octet-stream 兜底：宁可让浏览器下载，也不要在浏览器里直接渲染。"""
+    return _MIME_BY_SUFFIX.get(suffix, "application/octet-stream")
 
 
 def stale_documents() -> list[dict]:
@@ -426,8 +616,18 @@ def delete_document(document_id: str, kb_id: str | None = None) -> None:
     items = _read_registry(target_kb)
     target = next((x for x in items if x["id"] == document_id), None)
     delete_document_vectors(document_id, kb_id=target_kb)
+    delete_parents(document_id, kb_id=target_kb)
     if target and target.get("path"):
         Path(target["path"]).unlink(missing_ok=True)
+    if target:
+        # 这份文档 OCR 出来的原图一起清掉，别在 assets 里留孤儿
+        try:
+            from src import assets_store
+            assets_store.purge_document(
+                target_kb, list((target.get("parsed") or {}).get("image_ids") or [])
+            )
+        except Exception:
+            pass
     _write_registry([x for x in items if x["id"] != document_id], target_kb)
     if target:
         doc_key = str(target.get("doc_key") or doc_key_for(target.get("name", "")))

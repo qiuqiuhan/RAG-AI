@@ -6,96 +6,17 @@
 
 from __future__ import annotations
 
-import argparse
-import base64
 import email
 import json
-import os
-import socket
-import time
-import uuid
-from email import policy
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from src.config import (
-    AGENT_MAX_STEPS,
-    AUTH_ENABLED,
-    EMBEDDING_MODEL,
-    MAX_UPLOAD_MB,
-    MIN_RERANK_SCORE,
-    MIN_SIMILARITY,
-    RATE_LIMIT_BURST,
-    RATE_LIMIT_RPM,
-    TOP_K,
-    USE_RERANKER,
-)
-from src import access, api_keys, auth, jobs, models, oplog, ratelimit, tracing
-from src import profile as profilemod
+from src.config import TOP_K
+from src import api_keys, auth, jobs, oplog
 from src import cache as qa_cache
-from src import kb
-from src.ingest import (
-    delete_document,
-    ingest_uploaded_file,
-    list_documents,
-    rebuild_index,
-)
-from src.rag import answer_question, RAGError
-from src.retriever import retrieve
-from src.advanced_rag import MODE_LABELS, normalize_mode, retrieve_advanced
-from src import chunker
-from src.vector_store import count_chunks, drop_kb_cache, EmbeddingError, backend_info
-from src import skills as skillstore
-from src.agent import registry as tool_registry
-from src.agent.loop import collect_agent
-from src.agent.types import ToolContext
-from src.skills import answer_skill
+from src.vector_store import backend_info
 from src import db, evalkit, telemetry
-from src import stats as statsmod
-from src import versions as versionstore
-from src import summaries as summarystore
-from src import kg as kgstore
-from src import nebula
-from src import chats as chatstore
-from src import workflows as workflowstore
-from src import memory as memorystore
-from src import api_usage, usage as usagestore, rbac, log_viewer
-from src import faithfulness, resilience, backup, migrations, vector_store as vsstore
-from src import knowledge_ops as opsstore
-from src import integrations as integ
-from src import decisions as decisionstore
-from src.decisions import analytics as decanalytics
-from src import ecosystem as ecosys
-from src.ecosystem import billing as ecbilling
-from src.ecosystem import developer as ecdeveloper
-from src.ecosystem import market as ecmarket
-from src.ecosystem import store as ecstore
-from src.ecosystem import tenant as ectenant
-from src import frontier as frontstore
-from src.retrieval_result import parse_hits, parse_result, score_of
-from src.frontier import store as frstore
-from src.frontier import agentic as fragentic
-from src.frontier import evaluation as freval
-from src.frontier import graphrag as frgraph
-from src.frontier import multimodal as frmedia
-from src.frontier import swarm as frswarm
-from src.logging_setup import get_logger
-
-_log = get_logger("api")
-_web_log = get_logger("web")
-
-MAX_BODY = int(MAX_UPLOAD_MB * 1024 * 1024) + 1024 * 1024
-
-_SETTINGS_RETRIEVAL_KEY = "retrieval_settings"
-from ..payloads import (
-    _default_min_score,
-    _retrieval_settings,
-    _settings_payload,
-    _model_public,
-    _profile_payload,
-    _models_payload,
-)
-from ..multipart import UploadedBlob, _parse_multipart
+from src import api_usage, usage as usagestore, rbac, log_viewer, traces
+from src import faithfulness, resilience, backup, migrations
 
 
 class AdminRoutes:
@@ -247,6 +168,48 @@ class AdminRoutes:
                 ),
             },
         )
+
+    def _r_get_traces(self, path, parsed) -> None:
+        """最近的回放记录列表（新的在前），给「链路」面板选一条看细节。"""
+        if not self._require_admin():
+            return
+        query = parse_qs(urlparse(self.path).query)
+        limit = int(query.get("limit", ["20"])[0] or 20)
+        rows = traces.recent(limit=max(1, min(limit, 200)))
+        self._send(
+            200,
+            {
+                "traces": [
+                    {
+                        "trace_id": row.get("trace"),
+                        "ts": row.get("ts"),
+                        "path": row.get("path"),
+                        "kb_id": row.get("kb_id"),
+                        "question": row.get("question"),
+                        "status": row.get("status"),
+                        "sources": len(row.get("sources") or []),
+                    }
+                    for row in rows
+                ]
+            },
+        )
+
+    def _r_get_traces_prefix(self, path, parsed) -> None:
+        """按 trace_id 还原完整请求：请求流水 + 请求体 + 操作 + 模型调用 + 日志。"""
+        if not self._require_admin():
+            return
+        trace_id = path.split("/traces/", 1)[-1].strip("/")
+        payload = traces.find(trace_id)
+        if not payload.get("found"):
+            self._send(
+                404,
+                {
+                    "error": payload.get("error") or "没有找到这条链路（日志可能已轮转）。",
+                    "trace_id": payload.get("trace_id") or trace_id,
+                },
+            )
+            return
+        self._send(200, payload)
 
     def _r_get_rbac(self, path, parsed) -> None:
         self._send(200, rbac.summary())

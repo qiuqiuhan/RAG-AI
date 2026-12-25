@@ -6,96 +6,15 @@
 
 from __future__ import annotations
 
-import argparse
-import base64
 import email
 import json
-import os
-import socket
-import time
-import uuid
-from email import policy
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs
 
-from src.config import (
-    AGENT_MAX_STEPS,
-    AUTH_ENABLED,
-    EMBEDDING_MODEL,
-    MAX_UPLOAD_MB,
-    MIN_RERANK_SCORE,
-    MIN_SIMILARITY,
-    RATE_LIMIT_BURST,
-    RATE_LIMIT_RPM,
-    TOP_K,
-    USE_RERANKER,
-)
-from src import access, api_keys, auth, jobs, models, oplog, ratelimit, tracing
-from src import profile as profilemod
-from src import cache as qa_cache
-from src import kb
-from src.ingest import (
-    delete_document,
-    ingest_uploaded_file,
-    list_documents,
-    rebuild_index,
-)
-from src.rag import answer_question, RAGError
-from src.retriever import retrieve
-from src.advanced_rag import MODE_LABELS, normalize_mode, retrieve_advanced
-from src import chunker
-from src.vector_store import count_chunks, drop_kb_cache, EmbeddingError, backend_info
-from src import skills as skillstore
-from src.agent import registry as tool_registry
-from src.agent.loop import collect_agent
-from src.agent.types import ToolContext
-from src.skills import answer_skill
-from src import db, evalkit, telemetry
-from src import stats as statsmod
-from src import versions as versionstore
-from src import summaries as summarystore
-from src import kg as kgstore
-from src import nebula
-from src import chats as chatstore
-from src import workflows as workflowstore
-from src import memory as memorystore
-from src import api_usage, usage as usagestore, rbac, log_viewer
-from src import faithfulness, resilience, backup, migrations, vector_store as vsstore
-from src import knowledge_ops as opsstore
 from src import integrations as integ
-from src import decisions as decisionstore
-from src.decisions import analytics as decanalytics
-from src import ecosystem as ecosys
-from src.ecosystem import billing as ecbilling
-from src.ecosystem import developer as ecdeveloper
-from src.ecosystem import market as ecmarket
-from src.ecosystem import store as ecstore
-from src.ecosystem import tenant as ectenant
-from src import frontier as frontstore
-from src.retrieval_result import parse_hits, parse_result, score_of
-from src.frontier import store as frstore
-from src.frontier import agentic as fragentic
-from src.frontier import evaluation as freval
-from src.frontier import graphrag as frgraph
-from src.frontier import multimodal as frmedia
-from src.frontier import swarm as frswarm
 from src.logging_setup import get_logger
 
 _log = get_logger("api")
 _web_log = get_logger("web")
-
-MAX_BODY = int(MAX_UPLOAD_MB * 1024 * 1024) + 1024 * 1024
-
-_SETTINGS_RETRIEVAL_KEY = "retrieval_settings"
-from ..payloads import (
-    _default_min_score,
-    _retrieval_settings,
-    _settings_payload,
-    _model_public,
-    _profile_payload,
-    _models_payload,
-)
-from ..multipart import UploadedBlob, _parse_multipart
 
 
 class IntegrationRoutes:
@@ -145,15 +64,59 @@ class IntegrationRoutes:
         self._send(result.get("status", 200), result.get("body") or {})
 
     def _r_get_integrations(self, path, parsed) -> None:
-        self._send(200, {"config": integ.load_config(), **integ.status()})
+        # catalog 给界面渲染表单用（中文名/占位符/控件类型），不带任何明文密钥
+        self._send(200, {"config": integ.load_config(), "catalog": integ.catalog(), **integ.status()})
 
     def _r_get_integrations_prefix(self, path, parsed) -> None:
-        name = path.rsplit("/", 1)[-1]
+        parts = [p for p in path.split("/") if p]
+        query = parse_qs(parsed.query or "")
+
+        # /integrations/email/message?uid=... 单封邮件正文预览（只读，不入库）
+        if len(parts) == 3 and parts[1] == "email" and parts[2] == "message":
+            uid = (query.get("uid") or [""])[0]
+            refresh = (query.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+            try:
+                result = integ.email_message(uid, refresh=refresh)
+            except Exception as exc:
+                _log.warning("email message %s failed: %s", uid, exc, exc_info=True)
+                self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
+                return
+            self._send(200 if result.get("ok") else 400, result)
+            return
+
+        name = parts[-1] if parts else ""
         rows = integ.status()["items"]
         if name not in rows:
             self._send(404, {"error": f"未知集成项 {name}"})
         else:
             self._send(200, {"id": name, "status": rows[name]})
+
+    def _r_get_integrations_browse(self, path, parsed) -> None:
+        """数据浏览页左栏：哪些源能看、配没配好、已经同步过几条。"""
+        try:
+            rows = integ.browse_sources()
+        except Exception as exc:  # 某个源取实例失败不该让整页 500
+            _log.warning("browse sources failed: %s", exc, exc_info=True)
+            self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
+            return
+        self._send(200, {"sources": rows})
+
+    def _r_get_integrations_browse_prefix(self, path, parsed) -> None:
+        """某个源的条目清单。只读：不写库、不动数据库。"""
+        name = path.rstrip("/").rsplit("/", 1)[-1]
+        query = parse_qs(parsed.query or "")
+        try:
+            limit = int((query.get("limit") or ["50"])[0])
+        except (TypeError, ValueError):
+            limit = 50
+        refresh = (query.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+        try:
+            result = integ.browse_items(name, limit=limit, refresh=refresh)
+        except Exception as exc:
+            _log.warning("browse %s failed: %s", name, exc, exc_info=True)
+            self._send(500, {"error": f"{type(exc).__name__}: {exc}"})
+            return
+        self._send(200 if result.get("ok") else 400, result)
 
     def _r_post_integrations_prefix(self, path, parsed) -> None:
         if not self._require_admin():
@@ -173,6 +136,13 @@ class IntegrationRoutes:
                 dry_run=bool(payload.get("dry_run", True)),
                 limit=int(payload["limit"]) if payload.get("limit") else None,
             )
+            if result.get("ok") and not payload.get("dry_run", True):
+                # 真同步之后浏览清单里的「未入库 / 已入库」要跟着变
+                integ.clear_browse_cache(name)
+            self._send(200 if result.get("ok") else 400, result)
+        elif action == "sync_item":
+            # 数据浏览页里点某一条的「同步」：这一条真的入库，其它不动
+            result = integ.sync_item(name, str(payload.get("id") or ""))
             self._send(200 if result.get("ok") else 400, result)
         else:
             self._send(404, {"error": f"未知操作 {action or '(空)'}"})

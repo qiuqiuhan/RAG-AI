@@ -6,96 +6,28 @@
 
 from __future__ import annotations
 
-import argparse
 import base64
-import email
 import json
-import os
-import socket
 import time
 import uuid
-from email import policy
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from src.config import (
-    AGENT_MAX_STEPS,
-    AUTH_ENABLED,
-    EMBEDDING_MODEL,
-    MAX_UPLOAD_MB,
-    MIN_RERANK_SCORE,
-    MIN_SIMILARITY,
-    RATE_LIMIT_BURST,
-    RATE_LIMIT_RPM,
-    TOP_K,
-    USE_RERANKER,
-)
-from src import access, api_keys, auth, jobs, models, oplog, ratelimit, tracing
+from src.config import AGENT_MAX_STEPS, TOP_K
+from src import access, auth, models, oplog
 from src import profile as profilemod
-from src import cache as qa_cache
 from src import kb
-from src.ingest import (
-    delete_document,
-    ingest_uploaded_file,
-    list_documents,
-    rebuild_index,
-)
-from src.rag import answer_question, RAGError
-from src.retriever import retrieve
-from src.advanced_rag import MODE_LABELS, normalize_mode, retrieve_advanced
-from src import chunker
-from src.vector_store import count_chunks, drop_kb_cache, EmbeddingError, backend_info
 from src import skills as skillstore
 from src.agent import registry as tool_registry
 from src.agent.loop import collect_agent
 from src.agent.types import ToolContext
 from src.skills import answer_skill
-from src import db, evalkit, telemetry
-from src import stats as statsmod
-from src import versions as versionstore
-from src import summaries as summarystore
-from src import kg as kgstore
-from src import nebula
+from src import telemetry
 from src import chats as chatstore
 from src import workflows as workflowstore
 from src import memory as memorystore
-from src import api_usage, usage as usagestore, rbac, log_viewer
-from src import faithfulness, resilience, backup, migrations, vector_store as vsstore
-from src import knowledge_ops as opsstore
-from src import integrations as integ
-from src import decisions as decisionstore
-from src.decisions import analytics as decanalytics
-from src import ecosystem as ecosys
-from src.ecosystem import billing as ecbilling
-from src.ecosystem import developer as ecdeveloper
-from src.ecosystem import market as ecmarket
-from src.ecosystem import store as ecstore
-from src.ecosystem import tenant as ectenant
-from src import frontier as frontstore
-from src.retrieval_result import parse_hits, parse_result, score_of
-from src.frontier import store as frstore
-from src.frontier import agentic as fragentic
-from src.frontier import evaluation as freval
-from src.frontier import graphrag as frgraph
-from src.frontier import multimodal as frmedia
-from src.frontier import swarm as frswarm
-from src.logging_setup import get_logger
 
-_log = get_logger("api")
-_web_log = get_logger("web")
 
-MAX_BODY = int(MAX_UPLOAD_MB * 1024 * 1024) + 1024 * 1024
-
-_SETTINGS_RETRIEVAL_KEY = "retrieval_settings"
-from ..payloads import (
-    _default_min_score,
-    _retrieval_settings,
-    _settings_payload,
-    _model_public,
-    _profile_payload,
-    _models_payload,
-)
-from ..multipart import UploadedBlob, _parse_multipart
+from ..payloads import _profile_payload, _models_payload
 
 
 class ChatRoutes:
@@ -392,6 +324,34 @@ class ChatRoutes:
         )
         oplog.log("memory_add", target=content[:60], user=self.user)
         self._send(200, {"memory": item})
+
+    def _r_post_workflows(self, path, parsed) -> None:
+        """新建 / 更新一条工作流：payload 带 id 就是更新，不带就新建。"""
+        payload = json.loads(self._body() or b"{}")
+        try:
+            wf = workflowstore.save_workflow(
+                {
+                    "id": str(payload.get("id") or "").strip(),
+                    "name": payload.get("name") or "",
+                    "description": payload.get("description") or "",
+                    "steps": payload.get("steps") or [],
+                }
+            )
+        except workflowstore.WorkflowError as exc:
+            raise ValueError(str(exc)) from exc
+        oplog.log("workflow_save", target=wf.name, user=self.user, kb_id=self._current_kb())
+        self._send(200, {"workflow": wf.to_dict()})
+
+    def _r_delete_workflows_prefix(self, path, parsed) -> None:
+        wf_id = path.rsplit("/", 1)[-1]
+        try:
+            wf = workflowstore.get_workflow(wf_id)
+        except workflowstore.WorkflowError as exc:
+            self._send(404, {"error": str(exc)})
+            return
+        workflowstore.delete_workflow(wf_id)
+        oplog.log("workflow_delete", target=wf.name, user=self.user, kb_id=self._current_kb())
+        self._send(200, {"deleted": wf_id})
 
     def _r_post_workflows_run(self, path, parsed) -> None:
         payload = json.loads(self._body() or b"{}")

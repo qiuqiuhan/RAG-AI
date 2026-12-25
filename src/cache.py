@@ -35,6 +35,7 @@ from src.config import (
     CACHE_TTL,
     REDIS_PREFIX,
     REDIS_URL,
+    RETRIEVAL_CACHE_VERSION,
 )
 
 _LOCK = threading.RLock()
@@ -123,6 +124,9 @@ def key_for(
             "q": " ".join(str(question or "").split()),
             "p": params or {},
             "m": model,
+            # 检索管线版本：换了召回/融合/重排/过滤逻辑，旧答案就不再可信，
+            # 靠它让整批旧条目自然失效，而不是等 TTL 过期或手动清库。
+            "v": RETRIEVAL_CACHE_VERSION,
         },
         ensure_ascii=False,
         sort_keys=True,

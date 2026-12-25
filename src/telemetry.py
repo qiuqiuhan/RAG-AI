@@ -505,9 +505,11 @@ def _percentile(values: list[float], ratio: float) -> float:
     return round(ordered[index], 1)
 
 
-def recent(limit: int = 100) -> list[dict]:
-    """最近 N 条，新的在前。"""
+def recent(limit: int = 100, trace: str = "") -> list[dict]:
+    """最近 N 条，新的在前。传 trace 时返回该链路的全部调用（不受 limit 截断影响）。"""
     rows = list(_iter_records())
+    if trace:
+        rows = [item for item in rows if str(item.get("trace") or "") == str(trace)]
     return list(reversed(rows[-limit:]))
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 
-from src import models, telemetry
+from src import models
 
 # 决策链统一记在 workflow 任务路由下：它们是「编排类」调用，
 # 用户往往希望比 qa 用更强的模型，但不想单独占一个路由位。

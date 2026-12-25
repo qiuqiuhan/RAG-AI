@@ -210,7 +210,8 @@ class RetrievalResult(dict):
             meta["modality"] = raw["modality"]
 
         # Swarm 等扁平结构：source/page/section 没进 metadata，补回去
-        for key in ("source", "page", "section", "modality", "doc_type", "document_id"):
+        for key in ("source", "page", "section", "modality", "doc_type", "document_id",
+                    "ocr_score"):
             if key not in meta and raw.get(key) is not None:
                 meta[key] = raw[key]
 

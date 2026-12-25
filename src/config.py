@@ -51,10 +51,72 @@ EMBEDDING_MODEL = os.getenv(
 # 中文约 1 字符 ≈ 1 token，360 字留出安全余量，避免再次超出模型窗口。
 CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "360"))
 CHUNK_OVERLAP = int(os.getenv("CHUNK_OVERLAP", "60"))
+# 切片硬上限：目标长度只是「尽量不超过」，遇到无法在边界切开的长段落
+# （整页表格、超长条款）会溢出。max_size 是最终保险，超了必须再切。
+# 0 表示按 chunk_size * 2 自动推导。
+CHUNK_MAX_SIZE = int(os.getenv("CHUNK_MAX_SIZE", "0")) or CHUNK_SIZE * 2
 TOP_K = int(os.getenv("TOP_K", "4"))
+
+# 父子切片：子块负责被检索（短、聚焦），父块负责被返回（完整章节上下文）。
+# 同一章节的子块数超过该值就拆成多个父块，避免父块长到把模型窗口撑爆。
+PARENT_MIN_CHUNKS = int(os.getenv("PARENT_MIN_CHUNKS", "2"))
+PARENT_MAX_CHUNKS = int(os.getenv("PARENT_MAX_CHUNKS", "6"))
+PARENT_MAX_CHARS = int(os.getenv("PARENT_MAX_CHARS", "2400"))
+# 回答时塞进提示词的父块文本上限（父块可能 2400 字，只取前段 + 末尾）
+PARENT_CONTEXT_CHARS = int(os.getenv("PARENT_CONTEXT_CHARS", "1200"))
+
+# 语义切片：相邻句子向量相似度低于该值即为话题切换点
+SEMANTIC_BREAK = float(os.getenv("SEMANTIC_BREAK", "0.62"))
+# 语义切片一次最多编码多少句（防止超长文档把模型打满）
+SEMANTIC_MAX_SENTENCES = int(os.getenv("SEMANTIC_MAX_SENTENCES", "400"))
+
+# 按文档类型分档的切片参数：同一个 embedding 模型下，表格、代码、正文
+# 的最佳块长差别很大 —— 表格切太碎会丢表头，代码切太碎会丢函数体。
+_CHUNK_PROFILES_RAW = {
+    "default":  (400, 60, 800, "heading"),
+    "pdf":      (420, 70, 900, "heading"),
+    "word":     (400, 70, 850, "heading"),
+    "markdown": (400, 70, 850, "heading"),
+    "text":     (360, 60, 760, "paragraph"),
+    "email":    (360, 60, 760, "heading"),
+    "sheet":    (600, 0, 1200, "table"),
+    "ppt":      (350, 50, 700, "heading"),
+    "image":    (300, 0, 600, "paragraph"),
+    "code":     (500, 40, 1000, "code"),
+}
+# 每一档都可用环境变量覆盖，例如 CHUNK_SIZE_CODE=800
+CHUNK_PROFILES = {
+    _key: {
+        "size": int(os.getenv(f"CHUNK_SIZE_{_key.upper()}", _size)),
+        "overlap": int(os.getenv(f"CHUNK_OVERLAP_{_key.upper()}", _overlap)),
+        "max_size": int(os.getenv(f"CHUNK_MAX_{_key.upper()}", _max)),
+        "strategy": os.getenv(f"CHUNK_STRATEGY_{_key.upper()}", _strategy).strip().lower(),
+    }
+    for _key, (_size, _overlap, _max, _strategy) in _CHUNK_PROFILES_RAW.items()
+}
+del _CHUNK_PROFILES_RAW
+
+# 代码文件后缀：解析时按函数/类切分并保留文件路径、行号
+CODE_SUFFIXES = {
+    ".py": "python", ".pyi": "python",
+    ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript",
+    ".jsx": "javascript", ".ts": "typescript", ".tsx": "typescript",
+    ".vue": "vue", ".java": "java", ".kt": "kotlin", ".kts": "kotlin",
+    ".go": "go", ".rs": "rust", ".rb": "ruby", ".php": "php",
+    ".cs": "csharp", ".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp",
+    ".hpp": "cpp", ".m": "objective-c", ".swift": "swift",
+    ".scala": "scala", ".lua": "lua", ".dart": "dart",
+    ".sql": "sql", ".sh": "shell", ".bash": "shell", ".ps1": "powershell",
+    ".yml": "yaml", ".yaml": "yaml", ".toml": "toml", ".ini": "ini",
+    ".xml": "xml", ".html": "html", ".css": "css", ".scss": "scss",
+}
 
 # 相似度下限：低于该值的片段视为不相关，宁可拒答也不让模型在无关资料上硬编。
 MIN_SIMILARITY = float(os.getenv("MIN_SIMILARITY", "0.30"))
+
+# 检索管线版本：进了问答缓存键。检索逻辑（召回/融合/重排/过滤）一改就要 bump，
+# 否则用户拿到的还是「改造前那套逻辑」算出来的旧答案，肉眼看不出改了没生效。
+RETRIEVAL_CACHE_VERSION = os.getenv("RETRIEVAL_CACHE_VERSION", "2").strip()
 
 # 混合检索：向量召回 + BM25 关键词召回，各自取前 N 条再做融合
 HYBRID_CANDIDATES = int(os.getenv("HYBRID_CANDIDATES", "12"))
@@ -68,6 +130,88 @@ RERANK_MODEL = os.getenv("RERANK_MODEL", "BAAI/bge-reranker-base").strip()
 # 重排后的分数下限（0~1 概率）。注意：这个值高度依赖文档质量，
 # 换文档务必用 scripts/eval_retrieval.py 重新校准。
 MIN_RERANK_SCORE = float(os.getenv("MIN_RERANK_SCORE", "0.15"))
+
+# ---------------------------- 检索层（召回 → 融合 → 重排） ----------------------
+# 粗召回池：两路各自取多少条候选进融合。20~50 是实践中召回率与延迟的平衡带，
+# 太小会在融合前就漏掉正确答案，太大则重排耗时线性上升。
+RECALL_POOL = int(os.getenv("RECALL_POOL", "30"))
+
+# 最终交给模型回答的片段数下限/上限。太少了答不全，太多了 prompt 变脏、
+# 模型注意力被稀释，所以强制收敛在 3~8 之间（调用方传的 top_k 也会被夹住）。
+FINAL_K_MIN = int(os.getenv("FINAL_K_MIN", "3"))
+FINAL_K_MAX = int(os.getenv("FINAL_K_MAX", "8"))
+
+# RRF 的平滑常数：越大越弱化「头部名次」的优势，60 是原论文的取值
+RRF_K = int(os.getenv("RRF_K", "60"))
+
+# 重排后端：auto=有本地模型用本地、配了 API 用 API、两者都没有就跳过
+# local=只用本地 CrossEncoder；api=只用远程 rerank 接口；off=不做重排
+RERANK_BACKEND = os.getenv("RERANK_BACKEND", "auto").strip().lower()
+# 远程 rerank（OpenAI 兼容的 /rerank 协议，如 bge-reranker 的 HTTP 服务、
+# 各家的 rerank API）。三项齐全且 RERANK_BACKEND 允许时才会被调用。
+RERANK_API_URL = os.getenv("RERANK_API_URL", "").strip()
+RERANK_API_KEY = os.getenv("RERANK_API_KEY", "").strip()
+RERANK_API_MODEL = os.getenv("RERANK_API_MODEL", "bge-reranker-v2-m3").strip()
+# 远程重排的超时（秒）与单次最多送多少条：接口按条计费，别把整个候选池扔上去
+RERANK_API_TIMEOUT = float(os.getenv("RERANK_API_TIMEOUT", "6"))
+RERANK_API_BATCH = int(os.getenv("RERANK_API_BATCH", "30"))
+
+# 片段级过滤：检索时按文档状态 / 密级 / 部门 / 项目收窄范围。
+# 没有这些元数据的旧片段怎么处理：allow=照常参与（默认，避免老数据被一刀切掉）、
+# deny=直接排除（密级要求严格的场景用这个）
+UNLABELED_POLICY = os.getenv("UNLABELED_POLICY", "allow").strip().lower()
+# 密级从低到高。用户的可见密级由 RBAC 决定，检索时只召回 <= 该级别的片段
+LEVEL_ORDER = ("public", "internal", "secret", "confidential")
+
+# 用户角色 → 可访问的最高密级。
+# 问句里写「密级:机密」只能在这个上限内**收窄**，不能放宽；上限本身由登录角色决定。
+# 管理端可用 settings 的 clearance_by_role 覆盖（见 src/policy.py）。
+CLEARANCE_BY_ROLE = {
+    "admin": os.getenv("CLEARANCE_ADMIN", "confidential").strip().lower(),
+    "user": os.getenv("CLEARANCE_USER", "internal").strip().lower(),
+    "guest": os.getenv("CLEARANCE_GUEST", "public").strip().lower(),
+}
+
+# 涉密外发闸门：高于这个密级的片段一律不许发给**外部**模型（内网本地模型不受限）。
+# 关掉只影响这道拦，不影响检索侧的密级过滤。
+EGRESS_GUARD_ENABLED = os.getenv("EGRESS_GUARD_ENABLED", "true").strip().lower() in {
+    "1", "true", "yes", "on",
+}
+EGRESS_MAX_LEVEL = os.getenv("EGRESS_MAX_LEVEL", "internal").strip().lower()
+
+# 个人信息出站脱敏：只在「发给外部模型」前把手机号/身份证/银行卡/邮箱打码，
+# 库内原文与界面展示都不动（否则检索和核对都会被毁掉）。
+PII_MASK_ENABLED = os.getenv("PII_MASK_ENABLED", "true").strip().lower() in {
+    "1", "true", "yes", "on",
+}
+
+# Prompt 注入检测：命中高危特征的资料片段默认直接剔除；
+# 高危问句默认只记录不拒答，密级要求严格的场景可把 INJECTION_BLOCK_QUESTION 打开。
+INJECTION_GUARD_ENABLED = os.getenv("INJECTION_GUARD_ENABLED", "true").strip().lower() in {
+    "1", "true", "yes", "on",
+}
+INJECTION_DROP_HIGH = os.getenv("INJECTION_DROP_HIGH", "true").strip().lower() in {
+    "1", "true", "yes", "on",
+}
+INJECTION_BLOCK_QUESTION = os.getenv("INJECTION_BLOCK_QUESTION", "false").strip().lower() in {
+    "1", "true", "yes", "on",
+}
+# 检索默认排除的文档状态（草稿、已失效、已撤回都不该被当成依据）
+EXCLUDED_DOC_STATUS = tuple(
+    x.strip()
+    for x in os.getenv("EXCLUDED_DOC_STATUS", "draft,archived,revoked,deleted").split(",")
+    if x.strip()
+)
+
+# 查询理解：是否允许用一次小模型调用产出「改写 + 子问题 + 过滤条件」
+# 关掉只走规则（零 token、零延迟），打开在口语化/多意图问题上更准
+ENABLE_QUERY_PLAN = os.getenv("ENABLE_QUERY_PLAN", "true").strip().lower() in {
+    "1", "true", "yes", "on",
+}
+QUERY_PLAN_MAX_SUBQUERIES = int(os.getenv("QUERY_PLAN_MAX_SUBQUERIES", "4"))
+# 术语/缩写表：用户可维护的 JSON（{"rag":"检索增强生成", "sc-55":"SC-55"} 之类），
+# 文件不存在就用内置表。改完不用重启，按 mtime 自动重载
+TERM_ALIASES_PATH = os.getenv("TERM_ALIASES_PATH", "data/term_aliases.json").strip()
 
 # bge 中文模型建议在「查询侧」加指令前缀，检索精度会更好；留空则按模型名自动判断
 QUERY_INSTRUCTION = os.getenv("QUERY_INSTRUCTION", "").strip()
@@ -122,6 +266,9 @@ OCR_ENABLED = os.getenv("OCR_ENABLED", "true").strip().lower() in {
 }
 OCR_DPI = int(os.getenv("OCR_DPI", "200"))
 OCR_MIN_SCORE = float(os.getenv("OCR_MIN_SCORE", "0.50"))
+# 每块 OCR 的平均置信度会写进片段元数据（ocr_score）。低于此值的块在导入摘要里
+# 计为「待复核」，检索引用也会带上该分数，方便定位识别质量差的扫描件。
+OCR_LOW_SCORE = float(os.getenv("OCR_LOW_SCORE", "0.75"))
 # OCR 结果按坐标还原版面：同一行的碎片拼回一句，列对齐的多行还原成表格。
 OCR_LAYOUT = os.getenv("OCR_LAYOUT", "true").strip().lower() in {
     "1", "true", "yes", "on",
@@ -162,6 +309,10 @@ CHUNK_STRATEGY = os.getenv("CHUNK_STRATEGY", "paragraph").strip().lower()
 
 # 单个文件大小上限（MB）
 MAX_UPLOAD_MB = float(os.getenv("MAX_UPLOAD_MB", "20"))
+
+# 旧版二进制 Office（.doc/.ppt）：装了 LibreOffice 就先用它转成 docx/pptx 再解析
+# （保真度最高）；留空则自动探测 soffice，找不到就退回内置纯 Python 提取。
+SOFFICE_PATH = os.getenv("SOFFICE_PATH", "").strip()
 
 # =========================
 # 知识管理：版本 / 摘要 / 图谱
@@ -365,8 +516,29 @@ JOBS_ENABLED = os.getenv("JOBS_ENABLED", "true").strip().lower() in {
     "1", "true", "yes", "on",
 }
 JOBS_DIR = DATA_DIR / "jobs"
-JOBS_DB = JOBS_DIR / "jobs.db"
 JOBS_WORKERS = int(os.getenv("JOBS_WORKERS", "1"))
+
+# ---------------------------- 入库调度 ----------------------------
+# 小文件走同步：请求里直接解析完再返回，用户立刻看到片段数。
+# 超过任意一条阈值就转后台任务，避免一个请求挂几分钟把网关拖超时。
+INGEST_SYNC_MAX_FILES = max(1, int(os.getenv("INGEST_SYNC_MAX_FILES", "1")))
+INGEST_SYNC_MAX_BYTES = max(1024, int(os.getenv("INGEST_SYNC_MAX_BYTES", str(2 * 1024 * 1024))))
+# 单个任务最多尝试几次（首次 + 自动重试），用尽后进死信等人工
+INGEST_MAX_ATTEMPTS = max(1, int(os.getenv("INGEST_MAX_ATTEMPTS", "3")))
+# 第 1/2/3 次重试前等多久（秒）。限流会额外拉长，见 jobs._retry_delay
+INGEST_RETRY_DELAYS = [
+    max(1, int(item))
+    for item in os.getenv("INGEST_RETRY_DELAYS", "5,20,60").split(",")
+    if item.strip().isdigit()
+] or [5, 20, 60]
+# 单次入库任务最多跑多久（秒），超时算 timeout 类失败，可重试
+INGEST_JOB_TIMEOUT = max(60, int(os.getenv("INGEST_JOB_TIMEOUT", "1800")))
+
+# 资源闸门：后台任务再多，真正同时打 Embedding / OCR 的数量也受限，
+# 免得把本地模型或第三方接口打到限流、把 CPU 打满。
+EMBED_CONCURRENCY = max(1, int(os.getenv("EMBED_CONCURRENCY", "2")))
+OCR_CONCURRENCY = max(1, int(os.getenv("OCR_CONCURRENCY", "1")))
+SLOT_WAIT_SECONDS = max(1, int(os.getenv("SLOT_WAIT_SECONDS", "120")))
 
 # 限流：每个 key / 用户每分钟请求数
 RATE_LIMIT_ENABLED = os.getenv("RATE_LIMIT_ENABLED", "true").strip().lower() in {
@@ -522,7 +694,8 @@ INTEGRATIONS_EMAIL_ATTACH = int(os.getenv("INTEGRATIONS_EMAIL_ATTACH", "5"))
 INTEGRATIONS_EMAIL_EXT = [
     item.strip().lower()
     for item in os.getenv(
-        "INTEGRATIONS_EMAIL_EXT", ".pdf,.docx,.xlsx,.csv,.txt,.md,.pptx"
+        "INTEGRATIONS_EMAIL_EXT",
+        ".pdf,.docx,.docm,.doc,.pptx,.pptm,.ppt,.xlsx,.xls,.csv,.txt,.md",
     ).split(",")
     if item.strip()
 ]

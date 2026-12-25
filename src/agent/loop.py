@@ -29,7 +29,7 @@ from __future__ import annotations
 import json
 import operator
 from datetime import date
-from typing import Annotated, Any, Iterator, TypedDict
+from typing import Annotated, Iterator, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.graph import END, START, StateGraph
@@ -38,7 +38,7 @@ from src import langchain_llm, models, telemetry
 from src.agent import registry
 from src.agent.types import ToolContext
 from src.config import AGENT_MAX_STEPS, AGENT_PARALLEL_TOOLS, AGENT_TOOL_RETRIES, TOP_K
-from src.rag import LLMConfigError, RAGError, _wrap_llm_error
+from src.rag import RAGError, _wrap_llm_error
 
 _SYSTEM_HEAD = """你是企业知识库 AI 助手，可以调用工具来完成用户的请求。
 

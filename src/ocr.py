@@ -17,6 +17,7 @@ import io
 import re
 
 from src.config import OCR_ENABLED, OCR_LAYOUT, OCR_MIN_SCORE, OCR_DPI
+from src.limits import ocr_slot
 
 _engine = None
 _load_error = ""
@@ -96,7 +97,10 @@ def _raw_boxes(content: bytes) -> list[dict]:
 
     image = _open_image(content)
     try:
-        result, _elapsed = engine(np.array(image))
+        # OCR 是纯 CPU 的重活，同一时刻只放进来 N 个（默认 1），
+        # 批量入库时其余任务在门外排队，而不是一起把 CPU 抢满。
+        with ocr_slot():
+            result, _elapsed = engine(np.array(image))
     except Exception as exc:
         raise OCRError(f"OCR 识别失败：{type(exc).__name__}: {exc}") from exc
 
@@ -138,23 +142,31 @@ def image_to_layout(content: bytes) -> dict:
     """识别 + 版面还原。
 
     返回：
-      text    还原后的整页文本（表格已转成 Markdown，保留在正文里）
-      lines   按行还原的纯文本行
-      blocks  按版面拆好的块 [{"text", "modality"}]，表格块 modality="table"
-      tables  识别出的表格数量
+      text      还原后的整页文本（表格已转成 Markdown，保留在正文里）
+      lines     按行还原的纯文本行
+      blocks    按版面拆好的块 [{"text", "modality", "score"}]，表格块 modality="table"
+      tables    识别出的表格数量
+      score_avg / score_min  整页置信度（用于文档级「这份扫描件靠不靠得住」）
+
+    每个块都带 ``score``：片段元数据里的 ocr_score 就是从这儿来的，
+    引用时能直接告诉用户「这句是识别出来的，置信度 0.83」。
     """
     items = _raw_boxes(content)
     if not items:
-        return {"text": "", "lines": [], "blocks": [], "tables": 0}
+        return {"text": "", "lines": [], "blocks": [], "tables": 0,
+                "score_avg": 0.0, "score_min": 0.0}
 
     if not OCR_LAYOUT:
         lines = [item["text"] for item in items]
         text = "\n".join(lines)
+        score = _mean([item["score"] for item in items])
         return {
             "text": text,
             "lines": lines,
-            "blocks": [{"text": text, "modality": "ocr"}] if text else [],
+            "blocks": [{"text": text, "modality": "ocr", "score": score}] if text else [],
             "tables": 0,
+            "score_avg": score,
+            "score_min": _min([item["score"] for item in items]),
         }
 
     rows = _group_rows(items)
@@ -162,14 +174,20 @@ def image_to_layout(content: bytes) -> dict:
 
     blocks: list[dict] = []
     plain: list[str] = []
+    plain_scores: list[float] = []
     table_count = 0
 
     def flush_plain():
         if plain:
             joined = "\n".join(plain).strip()
             if joined:
-                blocks.append({"text": joined, "modality": "ocr"})
+                blocks.append({
+                    "text": joined,
+                    "modality": "ocr",
+                    "score": _mean(plain_scores),
+                })
             plain.clear()
+            plain_scores.clear()
 
     for segment in segments:
         if segment["kind"] == "table":
@@ -177,9 +195,14 @@ def image_to_layout(content: bytes) -> dict:
             markdown = _table_markdown(segment["rows"])
             if markdown:
                 table_count += 1
-                blocks.append({"text": markdown, "modality": "table"})
+                blocks.append({
+                    "text": markdown,
+                    "modality": "table",
+                    "score": _mean([row["score"] for row in segment["rows"]]),
+                })
         else:
             plain.append(segment["text"])
+            plain_scores.append(float(segment.get("score") or 0.0))
 
     flush_plain()
 
@@ -189,7 +212,21 @@ def image_to_layout(content: bytes) -> dict:
         "lines": [s["text"] for s in segments if s["kind"] == "line"],
         "blocks": blocks,
         "tables": table_count,
+        "score_avg": _mean([item["score"] for item in items]),
+        "score_min": _min([item["score"] for item in items]),
     }
+
+
+def _mean(values: list[float]) -> float:
+    values = [float(v) for v in values if isinstance(v, (int, float))]
+    if not values:
+        return 0.0
+    return round(sum(values) / len(values), 3)
+
+
+def _min(values: list[float]) -> float:
+    values = [float(v) for v in values if isinstance(v, (int, float))]
+    return round(min(values), 3) if values else 0.0
 
 
 def _group_rows(items: list[dict]) -> list[dict]:
@@ -227,6 +264,8 @@ def _group_rows(items: list[dict]) -> list[dict]:
     for row in rows:
         row["cells"].sort(key=lambda it: it["box"][0])
         row["text"] = _join_cells(row["cells"], row["height"])
+        # 一行拼了多个文本框：取平均分，作为这一行的识别置信度
+        row["score"] = _mean([cell["score"] for cell in row["cells"]])
     return rows
 
 
@@ -257,7 +296,11 @@ def _detect_tables(rows: list[dict]) -> list[dict]:
 
     while index < total:
         if len(rows[index]["cells"]) < 2:
-            segments.append({"kind": "line", "text": rows[index]["text"]})
+            segments.append({
+                "kind": "line",
+                "text": rows[index]["text"],
+                "score": rows[index]["score"],
+            })
             index += 1
             continue
 
@@ -276,7 +319,11 @@ def _detect_tables(rows: list[dict]) -> list[dict]:
             })
         else:
             for row in group:
-                segments.append({"kind": "line", "text": row["text"]})
+                segments.append({
+                    "kind": "line",
+                    "text": row["text"],
+                    "score": row["score"],
+                })
         index = cursor
 
     return segments

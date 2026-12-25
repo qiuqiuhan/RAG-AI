@@ -34,7 +34,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from src import db, telemetry
+from src import db
 from src.config import EVAL_DATASET_DIR, EVAL_RUN_DIR, TOP_K
 from src.retrieval_result import score_of
 
@@ -161,7 +161,7 @@ def ensure_demo_dataset() -> Path:
             "| reference_answer | 否 | 参考答案，用于相似度 |\n"
             "| must_contain | 否 | 答案里必须出现的关键词 |\n"
             "| should_refuse | 否 | true 表示该问题本来就答不了，应拒答 |\n\n"
-            "生成草稿：`python eval.py bootstrap --kb default --limit 10`\n",
+            "生成草稿：使用评估接口 / 脚本按知识库导出 10 条样本\n",
             encoding="utf-8",
         )
     return target

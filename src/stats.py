@@ -187,6 +187,7 @@ def usage_stats(days: int = 7) -> dict:
         entry["cost"] += float(row.get("cost") or 0.0)
 
     asked, hit = 0, 0
+    cached_hits = 0
     for row in _iter_jsonl(OPLOG_FILE):
         if row.get("action") != "query":
             continue
@@ -198,8 +199,14 @@ def usage_stats(days: int = 7) -> dict:
             continue
         if when < since:
             continue
+        detail = str(row.get("detail") or "")
+        # 缓存命中的提问压根没去检索（答案直接复用），把它算进分母只会让成功率
+        # 越用越低：单独计数，不进分子也不进分母。
+        if "命中缓存" in detail:
+            cached_hits += 1
+            continue
         asked += 1
-        match = _CITE_RE.search(str(row.get("detail") or ""))
+        match = _CITE_RE.search(detail)
         if match and int(match.group(1)) > 0:
             hit += 1
 
@@ -210,5 +217,6 @@ def usage_stats(days: int = 7) -> dict:
         "cost": sum(x["cost"] for x in daily.values()),
         "queries": asked,
         "retrieval_hits": hit,
+        "cache_hits": cached_hits,
         "retrieval_success_rate": (hit / asked) if asked else None,
     }

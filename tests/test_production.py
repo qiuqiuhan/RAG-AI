@@ -7,7 +7,7 @@
 - 答案可信度（逐句 groundedness / 数字一致性 / LLM 接口容错）
 - 幻觉检测（无据句 / 编造数字 / 该拒答未拒答 / 无证据作答 / 风险分级）
 - 引用准确性（文件级 + 句子级支撑）
-- 自动化回归（eval.py gate 对比基线 / --assert 点分字段 / 退出码）
+- 自动化回归（评估指标 / 引用准确性 / 熔断容错）
 - 高可用（熔断三态 / 冷却半开 / 故障转移跳过 open / 手动复位）
 - 数据备份恢复（create/verify/dry-run/真实恢复/篡改检测/独立目录/清理）
 
@@ -72,7 +72,6 @@ def main() -> int:
     if os.path.exists(ci):
         text = open(ci, encoding="utf-8").read()
         check("CI 跑统一入口", "run_tests.py" in text)
-        check("CI 含评估门禁 job", "eval-gate" in text)
 
     print("\n== 检索准确率 / 分级相关性 ==")
     check("Recall@K 全命中", evalkit.recall_at_k([True, True], 2, 2) == 1.0)
@@ -135,51 +134,6 @@ def main() -> int:
     check("句子级引用有支撑", support["score"] is not None and support["score"] > 0.3, str(support))
     weak = evalkit.citation_sentence_support("量子引擎驱动 [1]。", sources)
     check("句子级引用弱支撑被标记", len(weak["weak"]) >= 1, str(weak))
-
-    print("\n== 自动化回归门禁 ==")
-    # 造两份报告落盘，供 gate 对比
-    from src.config import EVAL_RUN_DIR
-
-    EVAL_RUN_DIR.mkdir(parents=True, exist_ok=True)
-    base_id = "gate-base-001"
-    cur_id = "gate-cur-001"
-    base_report = {
-        "id": base_id, "summary": {
-            "overall_score": 80.0,
-            "retrieval": {"recall@k": 0.9, "mrr": 0.8, "ndcg@k": 0.85},
-            "answer": {"keyword_coverage": 0.8, "citation_precision": 0.9,
-                       "citation_sentence_support": 0.7, "similarity": 0.6},
-        }, "items": [],
-    }
-    cur_report = json.loads(json.dumps(base_report))
-    cur_report["id"] = cur_id
-    cur_report["summary"]["retrieval"]["recall@k"] = 0.89  # 降 0.01，允许
-    (EVAL_RUN_DIR / f"{base_id}.json").write_text(json.dumps(base_report), encoding="utf-8")
-    (EVAL_RUN_DIR / f"{cur_id}.json").write_text(json.dumps(cur_report), encoding="utf-8")
-    gate = os.path.join(ROOT, "eval.py")
-    proc = subprocess.run(
-        [sys.executable, gate, "gate", "--baseline", base_id, "--target", cur_id, "--max-drop", "0.05"],
-        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
-    check("回归门禁小幅回退通过", proc.returncode == 0, (proc.stdout + proc.stderr)[-500:])
-    cur_report["summary"]["retrieval"]["recall@k"] = 0.5  # 降 0.4，应失败
-    (EVAL_RUN_DIR / f"{cur_id}.json").write_text(json.dumps(cur_report), encoding="utf-8")
-    proc = subprocess.run(
-        [sys.executable, gate, "gate", "--baseline", base_id, "--target", cur_id, "--max-drop", "0.05"],
-        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
-    check("回归门禁大幅回退拦截", proc.returncode == 2, f"rc={proc.returncode}")
-    # --assert 点分字段
-    sys.path.insert(0, ROOT)
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("eval_cli", gate)
-    eval_cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(eval_cli)
-    fails = eval_cli._check_assert(base_report, "grounded>=0.1,cite_support>=0.1")
-    expect = eval_cli._check_assert(base_report, "recall>=0.95")
-    check("--assert 点分字段可解析", isinstance(fails, list), str(fails))
-    check("--assert 超阈值失败", len(expect) >= 1)
 
     print("\n== 高可用：熔断 + 故障转移 ==")
     st = resilience.status()

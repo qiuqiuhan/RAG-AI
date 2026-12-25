@@ -12,14 +12,7 @@ from __future__ import annotations
 
 import re
 
-from src import telemetry
-from src.config import (
-    ENABLE_QUERY_REWRITE,
-    HISTORY_TURNS,
-    LLM_MODEL,
-    LLM_PROVIDER,
-    QUERY_REWRITE_MAX_CHARS,
-)
+from src.config import ENABLE_QUERY_REWRITE, HISTORY_TURNS, QUERY_REWRITE_MAX_CHARS
 
 # 出现这些词时，问题通常是追问，需要结合上一轮
 _ANAPHORA = (

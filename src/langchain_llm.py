@@ -49,12 +49,23 @@ __all__ = [
 def _endpoint_from_profile(profile_id: str | None) -> tuple[dict, str]:
     """解析档案 + 校验密钥，返回 (档案, 可用的 api_key)。"""
     item = models.profile(models._resolve_profile_id(profile_id))
+    if not item.get("id"):
+        # 一个档案都没有时 profile() 返回空占位，直接给出可操作的提示
+        raise models.ModelError(
+            "还没有配置任何模型，请先在「系统设置 → AI 模型配置」里添加一个模型档案。"
+        )
     key = str(item.get("api_key") or "").strip()
-    if item.get("id") != models.ENV_PROFILE_ID and not key:
-        # 本地模型（Ollama / vLLM）通常不校验 Key，给个占位让 SDK 不报错
-        key = "not-needed"
     if not key:
-        raise models.ModelError("尚未配置 LLM_API_KEY，请检查 .env 或模型档案。")
+        # 本地模型（Ollama / vLLM）通常不校验 Key，给个占位让 SDK 不报错；
+        # 公网端点没填 Key 就明确报错，别等 SDK 抛 401
+        base = str(item.get("base_url") or "").lower()
+        local = any(host in base for host in ("localhost", "127.0.0.1", "0.0.0.0", "::1"))
+        if local:
+            key = "not-needed"
+        else:
+            raise models.ModelError(
+                f"模型档案「{item.get('label') or item.get('id')}」还没有填写 API Key。"
+            )
     if not item.get("base_url"):
         raise models.ModelError(f"模型档案「{item.get('label')}」缺少 base_url。")
     return item, key

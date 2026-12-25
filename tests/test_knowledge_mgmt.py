@@ -432,7 +432,7 @@ def main() -> int:
     # 导入前先按新签名模拟索引，避免测试里加载 embedding 模型
     original_index = ingest._index_document
 
-    def fake_index(name, content, previous=None, kb_id=None):
+    def fake_index(name, content, previous=None, kb_id=None, progress=None):
         return {
             "id": _sha(content)[:16],
             "doc_key": (previous or {}).get("doc_key") or versions.doc_key_for(name),

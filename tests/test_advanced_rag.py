@@ -160,8 +160,95 @@ def test_assess() -> None:
     check("保留条数 = 余弦达标 + BM25 达标", len(kept) == 2, str([item["text"] for item in kept]))
 
 
+def _hit(
+    hit_id: str,
+    text: str,
+    score: float,
+    *,
+    doc: str = "doc-1",
+    index: int | None = None,
+    span: str = "",
+    kb_id: str = "kb-1",
+) -> dict:
+    meta: dict = {"document_id": doc}
+    if index is not None:
+        meta["chunk_index"] = index
+    if span:
+        meta["parent_span"] = span
+        meta["parent_expanded"] = True
+    return {"id": hit_id, "text": text, "score": score, "kb_id": kb_id, "metadata": meta}
+
+
+def test_dedupe() -> None:
+    """去重只能收敛「同一份证据」，标题块不能被正文吃掉。
+
+    历史问题：短片段只要是已保留长片段的子串就整条丢掉，
+    「SC-55 使用手册」(10 字)、「保修政策」(4 字) 被 70 字正文吃掉，
+    top_k=4 只回 1 条。
+    """
+    print("[3] 去重口径")
+    body = "【SC-55 使用手册 > 保修政策】 整机保修 3 年，屏幕面板保修 2 年。保修期内非人为损坏免费维修，人为损坏按成本价收取配件费用。"
+    title_doc = "SC-55 使用手册"
+    title_sec = "保修政策"
+
+    hits = [
+        _hit("a", body, 0.70, index=4),
+        _hit("b", title_sec, 0.63, index=3),
+        _hit("c", title_doc, 0.56, index=0),
+    ]
+    kept = ar.dedupe(hits, 4)
+    check("标题块不被正文子串吃掉", len(kept) == 3, str([h["text"][:12] for h in kept]))
+    check("去重不改变分数顺序", [h["id"] for h in kept] == ["a", "b", "c"])
+
+    # 同一文档：短块覆盖度低（14%）→ 不是重复；覆盖度高（80%）→ 是同一段
+    low = _hit("d", "整机保修 3 年", 0.5, index=8)
+    check("短片段覆盖度低时不合并", len(ar.dedupe([_hit("a", body, 0.7, index=4), low], 4)) == 2)
+
+    long_text = (
+        "整机保修 3 年，屏幕面板保修 2 年；保修期内非人为损坏免费维修，"
+        "人为损坏按成本价收取配件费用；延保服务最长可加购到 5 年，"
+        "需在购机后 30 天内办理，逾期不再受理。"
+    )
+    # 没有定位信息时（图谱 / 多模态补充证据、老索引条目）只能按文本判：
+    # 覆盖度 ≥60% 视为同一段，低于 40 字的一律保留
+    cover = _hit("e", long_text[: len(long_text) * 8 // 10], 0.5)
+    check("无定位时覆盖度 ≥60% 合并",
+          len(ar.dedupe([_hit("f", long_text, 0.7), cover], 4)) == 1)
+    # 有定位时以位置为准：不同 chunk 就是不同证据，即便文本八成相同也各自保留
+    check("定位不同时不按文本相似合并",
+          len(ar.dedupe([
+              _hit("f", long_text, 0.7, index=4),
+              _hit("e", long_text[: len(long_text) * 8 // 10], 0.5, index=9),
+          ], 4)) == 2)
+
+    # 父窗口 vs 子块：位置区间互相包含 → 同一段原文，留更完整的
+    child = _hit("g", "整机保修 3 年，屏幕面板保修 2 年。", 0.66, index=5)
+    parent = _hit("h", "SC-55 使用手册 " + child["text"] + "保修期内非人为损坏免费维修。", 0.64, span="4-6")
+    merged = ar.dedupe([child, parent], 4)
+    check("父窗口吃掉被它包含的子块", len(merged) == 1, str([h["id"] for h in merged]))
+    check("合并后保留更完整的父窗口", merged[0]["id"] == "h", str(merged[0]["id"]))
+
+    # 区间只是相邻、互不包含时不能合并：否则会丢掉后一个窗口独有的内容
+    left = _hit("i", "左窗口内容", 0.6, span="3-5")
+    right = _hit("j", "右窗口内容", 0.5, span="5-7")
+    check("相邻窗口不合并", len(ar.dedupe([left, right], 4)) == 2)
+
+    # 一字不差的正文只留一份，不管来自哪个文档
+    same_a = _hit("k", "整机保修 3 年，屏幕面板保修 2 年。", 0.6, doc="doc-1", index=5)
+    same_b = _hit("l", "整机保修 3 年，屏幕面板保修 2 年。", 0.55, doc="doc-2", index=2)
+    check("完全相同的文本合并", len(ar.dedupe([same_a, same_b], 4)) == 1)
+
+    # 不同文档之间的短片段子串关系不构成重复
+    other_doc = _hit("m", "SC-55", 0.5, doc="doc-2", index=1)
+    check("跨文档短片段保留", len(ar.dedupe([_hit("n", body, 0.7, index=4), other_doc], 4)) == 2)
+
+    # 上限：再干净的结果也不能超过 top_k
+    many = [_hit(f"x{i}", f"第 {i} 段完全不同的内容，用来验证截断。", 0.9 - i * 0.01, index=i) for i in range(8)]
+    check("结果截到 top_k", len(ar.dedupe(many, 4)) == 4)
+
+
 def test_parent_child() -> None:
-    print("[3] 父子文档检索")
+    print("[4] 父子文档检索")
     kb_id = make_kb("父子库")
     ingest(kb_id, "sc55.md", DOC_SC55)
 
@@ -195,16 +282,22 @@ def test_parent_child() -> None:
     check("缺少定位信息时原样返回", count == 0 and same[0]["id"] == "x")
 
     # 总预算：三条相同命中共享一份预算，扩到预算耗尽就停（避免 prompt 被撑爆）
+    # 预算按「单次扩窗实际增量」推算：第一次扩完只剩不足一次增量的余量，
+    # 后面两条就扩不动了。写死倍数会随分块粒度漂移（分块变粗后本就扩不动）。
+    growth = len(expanded[0]["text"]) - len(target["text"])
     many = [target, {**target, "id": "b"}, {**target, "id": "c"}]
     budgeted, count = ar.expand_parent(
-        many, window=1, max_chars=1200, total_budget=len(target["text"]) * 2
+        many, window=1, max_chars=1200, total_budget=len(target["text"]) + growth + 10
     )
     check("总预算限制扩展条数", 0 < count < 3, str(count))
     check("超预算的片段保持原样", len(budgeted) == 3, str(len(budgeted)))
+    check("超预算的那两条文本没被改写",
+          all(item["text"] == target["text"] for item in budgeted[count:]),
+          str([len(item["text"]) for item in budgeted]))
 
 
 def test_hierarchical() -> None:
-    print("[4] 分层检索")
+    print("[5] 分层检索")
     kb_id = kb.active_kb_id()
     ingest(kb_id, "rules.md", DOC_RULES)
     ingest(kb_id, "org.md", DOC_ORG)
@@ -226,7 +319,7 @@ def test_hierarchical() -> None:
 
 
 def test_graph() -> None:
-    print("[5] GraphRAG")
+    print("[6] GraphRAG")
     kb_id = kb.active_kb_id()
     ingest(kb_id, "org2.md", DOC_ORG)
 
@@ -256,7 +349,7 @@ def test_graph() -> None:
 
 
 def test_multimodal() -> None:
-    print("[6] 多模态融合")
+    print("[7] 多模态融合")
     fake_chunks = {
         0: {"text": "接口见下表", "metadata": {"modality": "text", "page": 3, "chunk_index": 0, "document_id": "d1", "source": "s.pdf"}},
         1: {"text": "| 接口 | 数量 |\n| --- | --- |\n| HDMI | 2 |", "metadata": {"modality": "table", "page": 3, "chunk_index": 1, "document_id": "d1", "source": "s.pdf"}},
@@ -283,7 +376,7 @@ def test_multimodal() -> None:
 
 
 def test_agentic() -> None:
-    print("[7] Agentic 检索")
+    print("[8] Agentic 检索")
     check("复合问句能拆子问题", len(ar._subqueries("采购流程以及报销流程分别是什么")) >= 2,
           str(ar._subqueries("采购流程以及报销流程分别是什么")))
     check("单句不硬拆", ar._subqueries("SC-55 保修多久") == [])
@@ -303,7 +396,7 @@ def test_agentic() -> None:
 
 
 def test_self_rag() -> None:
-    print("[8] Self-RAG")
+    print("[9] Self-RAG")
     check("寒暄不需要检索", ar.needs_retrieval("你好") is False)
     check("业务问题需要检索", ar.needs_retrieval("SC-55 保修几年") is True)
 
@@ -321,7 +414,7 @@ def test_self_rag() -> None:
 
 
 def test_pipeline_and_isolation() -> None:
-    print("[9] 编排与隔离")
+    print("[10] 编排与隔离")
     kb_id = kb.active_kb_id()
 
     basic = ar.retrieve_advanced("SC-55 保修期是多久", mode="basic", top_k=3, kb_id=kb_id)
@@ -367,6 +460,7 @@ def test_pipeline_and_isolation() -> None:
 def main() -> int:
     test_classify_and_plan()
     test_assess()
+    test_dedupe()
     test_parent_child()
     test_hierarchical()
     test_graph()
@@ -381,3 +475,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

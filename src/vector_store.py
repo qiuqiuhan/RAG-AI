@@ -18,6 +18,7 @@ all_chunks / count）才允许回落到当前库 —— 那是用户正在看的
 """
 
 import hashlib
+import json
 import threading
 from datetime import datetime
 
@@ -28,6 +29,8 @@ from src.config import (
     EMBEDDING_MODEL,
     CHUNK_SIZE,
     CHUNK_OVERLAP,
+    CHUNK_MAX_SIZE,
+    CHUNK_PROFILES,
     MIN_SIMILARITY,
     OCR_ENABLED,
     OCR_DPI,
@@ -43,6 +46,7 @@ from src.config import (
 )
 
 from src import kb
+from src.limits import embed_slot
 
 import chromadb
 from langchain_chroma import Chroma
@@ -54,7 +58,9 @@ _BATCH_SIZE = 256
 # 4：结构化解析（标题层级 / 表格 / 图片理解）+ 多切片策略
 # 5：表格按行切时重复表头；新增 CSV / Excel 表格文件解析
 # 6：索引指纹纳入解析配置（OCR / PDF 表格 / Vision），指纹格式改为 key=value 排序拼接
-_CHUNKER_VERSION = "6"
+# 7：切片层重做——新增条款/语义/代码策略、max_size 硬上限、按文档类型分档参数、
+#    父子切片、片段元数据补全（parent_id / checksum / version / embedding_version ...）
+_CHUNKER_VERSION = "7"
 
 _client = None
 _client_lock = threading.RLock()
@@ -98,7 +104,9 @@ def index_fingerprint_fields() -> dict[str, str]:
     PDF_TABLE_ENABLED / PDF_FIGURE_OCR 决定表格与插图是否进入文本；
     VISION_MODEL 决定图片描述文本——三者都直接改变入库文本，必须纳入。
     """
-    from src.chunker import current_strategy
+    from src.chunker import current_strategy, custom_sizes
+
+    sizes = custom_sizes()
 
     # 解析开关只在启用时才影响文本；关闭时把模型名折成 off，避免关掉后
     # 仅仅改了残留的 VISION_MODEL 配置就无谓地让全部索引失效。
@@ -109,8 +117,17 @@ def index_fingerprint_fields() -> dict[str, str]:
     )
     return {
         "embedding": EMBEDDING_MODEL,
-        "chunk_size": str(CHUNK_SIZE),
-        "chunk_overlap": str(CHUNK_OVERLAP),
+        # 用户在设置页改过就以用户为准，否则用配置文件默认值。
+        # 必须反映「实际生效值」：改了长度而指纹不变，旧向量会被当成有效索引。
+        "chunk_size": str(sizes["size"] or CHUNK_SIZE),
+        "chunk_overlap": str(CHUNK_OVERLAP if sizes["overlap"] is None else sizes["overlap"]),
+        "chunk_max_size": str(sizes["max_size"] or CHUNK_MAX_SIZE),
+        # 分档参数一起进指纹：改了代码文件或表格的块长，这些文档的切片就变了，
+        # 不纳入指纹会出现「列表显示索引有效、实际切片早已不一致」。
+        "chunk_profiles": "|".join(
+            f"{key}:{tier['size']}/{tier['overlap']}/{tier['max_size']}/{tier['strategy']}"
+            for key, tier in sorted(CHUNK_PROFILES.items())
+        ),
         "strategy": str(current_strategy()),
         "pdf_table": "on" if PDF_TABLE_ENABLED else "off",
         "pdf_figure_ocr": "on" if PDF_FIGURE_OCR else "off",
@@ -306,7 +323,7 @@ def build_where(
     """把检索范围条件翻译成 Chroma 的 where 语法。
 
     filters 支持：
-      doc_types: ["pdf", "word", "text", "sheet", "image"]
+      doc_types: ["pdf", "word", "ppt", "text", "sheet", "image"]
       date_from / date_to: "YYYY-MM-DD"（含边界）
     """
     filters = filters or {}
@@ -334,14 +351,366 @@ def build_where(
     return {"$and": clauses}
 
 
+def embedding_version() -> str:
+    """嵌入向量的「模型 + 索引配置」版本。
+
+    只写模型名不够：同一个模型换了切片参数，向量虽然同维却不同源。
+    带指纹才能判断「这条向量是哪套配置算出来的」。
+    """
+    return f"{EMBEDDING_MODEL}#{index_fingerprint()}"
+
+
+def chunk_id_of(document_id: str, index: int, chunk: dict | None = None) -> str:
+    """片段 id：解析阶段给了就用给的，否则按文档 + 序号生成。"""
+    given = str((chunk or {}).get("chunk_id") or "").strip()
+    return given or f"{document_id}_{index}"
+
+
+def parent_id_of(document_id: str, parent_index) -> str:
+    """父块 id。没有父块（章节只有一片）返回空串。"""
+    if parent_index is None:
+        return ""
+    try:
+        return f"{document_id}_p{int(parent_index)}"
+    except (TypeError, ValueError):
+        return ""
+
+
+def _clean_value(value):
+    """Chroma 元数据只接受 str / int / float / bool。
+
+    list / dict 会被直接拒绝（page_rect 就是 list），必须序列化成 JSON 字符串；
+    None 会让整条写入失败，所以统一返回 None 由调用方丢弃。
+    """
+    if value is None or value == "" or value == [] or value == {}:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, (list, tuple, dict)):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))[:1000]
+    return str(value)[:2000]
+
+
+def _finalize_meta(raw: dict) -> dict:
+    """清掉空值并把值收敛到 Chroma 允许的类型。"""
+    meta = {}
+    for key, value in raw.items():
+        cleaned = _clean_value(value)
+        if cleaned is not None:
+            meta[key] = cleaned
+    return meta
+
+
+# 这些字段**每条片段都必须存在**（没有意义时写空串 / 0），不能靠「有才写」：
+# 下游（引用渲染、导出、迁移、统计）不该为了一个键是否存在而分支判断。
+# 表格行列数、页码坐标这类只对特定片段有意义的字段则保持可选。
+_ALWAYS_KEYS = {
+    "chunk_id": "", "document_id": "", "parent_id": "", "kb_id": "", "doc_key": "",
+    "source": "", "doc_type": "", "title": "", "section": "", "section_path": "",
+    "page": 0, "sheet": "", "row_start": 0, "row_end": 0,
+    "version": 1, "checksum": "", "created_at": "", "updated_at": "",
+    "embedding_model": "", "embedding_version": "",
+    "modality": "", "heading_level": 0, "chunk_index": 0, "char_len": 0,
+    "strategy": "", "profile": "", "prev_chunk_id": "", "next_chunk_id": "",
+    "index_fingerprint": "", "chunker_version": "",
+    # 治理维度：检索时按这几项收窄范围（部门 / 项目 / 密级 / 文档状态）
+    "tags": "", "folder": "", "department": "", "project": "",
+    "level": "", "doc_status": "",
+}
+
+# 标签约定：用「键:值」的写法承载组织结构，不必为此改数据库表结构。
+# 「部门:财务部」「项目:RAG」「密级:内部」「状态:草稿」以及英文写法都认。
+_LABEL_KEYS = {
+    "部门": "department", "dept": "department", "department": "department",
+    "项目": "project", "project": "project",
+    "密级": "level", "等级": "level", "level": "level", "security": "level",
+    "状态": "doc_status", "status": "doc_status",
+}
+_LEVEL_ALIASES = {
+    "公开": "public", "public": "public",
+    "内部": "internal", "internal": "internal",
+    "秘密": "secret", "secret": "secret",
+    "机密": "confidential", "绝密": "confidential", "confidential": "confidential",
+}
+# 标签里直接出现这些词，就当作文档状态（没写「状态:」前缀也能认）
+_STATUS_WORDS = {
+    "草稿": "draft", "未发布": "draft", "draft": "draft",
+    "失效": "archived", "作废": "archived", "归档": "archived", "archived": "archived",
+    "已撤回": "revoked", "撤回": "revoked", "revoked": "revoked",
+    "已发布": "active", "生效": "active", "active": "active",
+}
+
+
+def _label_list(tags) -> list[str]:
+    """标签可能是 list、JSON 字符串、逗号串 —— 统一成列表。"""
+    if not tags:
+        return []
+    if isinstance(tags, (list, tuple)):
+        return [str(x).strip() for x in tags if str(x).strip()]
+    text = str(tags).strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            data = json.loads(text)
+            if isinstance(data, list):
+                return [str(x).strip() for x in data if str(x).strip()]
+        except Exception:
+            pass
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def derive_labels(tags, folder: str = "") -> dict:
+    """从标签与文件夹推导治理维度。
+
+    这样做的好处是**零迁移成本**：现有文档只要打上「部门:财务部」这类标签，
+    下一轮建索引时片段就带上 department，过滤立刻可用；
+    没打标签的老片段保持空值，按 UNLABELED_POLICY 决定放行还是排除。
+    """
+    result = {"department": "", "project": "", "level": "", "doc_status": ""}
+    for tag in _label_list(tags):
+        if ":" in tag or "：" in tag:
+            key, _, value = tag.replace("：", ":").partition(":")
+            field = _LABEL_KEYS.get(key.strip().lower())
+            if field and value.strip():
+                raw = value.strip()
+                if field == "level":
+                    result["level"] = _LEVEL_ALIASES.get(raw.lower(), raw)
+                elif field == "doc_status":
+                    result["doc_status"] = _STATUS_WORDS.get(raw, raw)
+                else:
+                    result[field] = raw
+            continue
+        # 没有前缀的标签：只在能明确判定为状态词时使用，避免把普通标签当状态
+        word = _STATUS_WORDS.get(tag)
+        if word and not result["doc_status"]:
+            result["doc_status"] = word
+
+    # 文件夹当部门/项目的兜底：很多人的目录结构本身就是组织架构
+    if folder and not result["department"]:
+        leaf = str(folder).replace("\\", "/").strip("/").split("/")[0].strip()
+        if 2 <= len(leaf) <= 20:
+            result["department"] = leaf
+    return result
+
+
+def _chunk_metadata(
+    chunk: dict,
+    index: int,
+    document_id: str,
+    filename: str,
+    base: dict,
+    chunk_id: str = "",
+    parent_id: str = "",
+    prev_id: str = "",
+    next_id: str = "",
+) -> dict:
+    """片段 → Chroma 元数据。
+
+    字段设计原则：**每一条都能独立回答一个「这段是什么、从哪来、怎么算出来的」**。
+    检索命中后只拿到元数据也要能定位回原文（页码/表位置/行区间/代码行），
+    运维排查也要能看出是哪套切片参数与哪个 embedding 版本产出的。
+    """
+    text = str(chunk.get("text") or "")
+    created = base.get("created_at") or base.get("indexed_at") or ""
+    updated = base.get("indexed_at") or created
+
+    raw = {
+        # ---- 身份 ----
+        "chunk_id": chunk_id,
+        "document_id": document_id,
+        "parent_id": parent_id,
+        "kb_id": base.get("kb_id"),
+        "doc_key": base.get("doc_key"),
+        "source": filename,
+        "doc_type": base.get("doc_type") or "text",
+        # ---- 内容 ----
+        "title": chunk.get("title"),
+        "section": chunk.get("section"),
+        "section_path": chunk.get("section_path"),
+        "heading_level": int(chunk.get("heading_level") or 0),
+        "list_level": chunk.get("list_level"),
+        "clause": chunk.get("clause"),
+        "modality": chunk.get("modality") or base.get("modality") or "text",
+        # ---- 位置：页码 / 表格 / 工作表 / 代码 ----
+        "page": int(chunk.get("page") or 0),
+        "page_rect": chunk.get("page_rect"),
+        "sheet": chunk.get("sheet"),
+        "header_row": chunk.get("header_row"),
+        "row_start": chunk.get("row_start"),
+        "row_end": chunk.get("row_end"),
+        "table_index": chunk.get("table_index"),
+        "table_rows": chunk.get("table_rows"),
+        "table_cols": chunk.get("table_cols"),
+        "header": chunk.get("header"),
+        "symbol": chunk.get("symbol"),
+        "symbol_kind": chunk.get("symbol_kind"),
+        "file_path": chunk.get("file_path"),
+        "lang": chunk.get("lang"),
+        "line_start": chunk.get("line_start"),
+        "line_end": chunk.get("line_end"),
+        "image_id": chunk.get("image_id"),
+        # ---- 质量 ----
+        "ocr_score": chunk.get("ocr_score"),
+        "confidence": chunk.get("confidence"),
+        "confidence_reason": chunk.get("confidence_reason"),
+        # ---- 结构 / 版本 ----
+        "chunk_index": index,
+        "char_len": len(text),
+        "checksum": hashlib.sha1(text.encode("utf-8")).hexdigest()[:16],
+        "strategy": chunk.get("strategy") or base.get("strategy"),
+        "profile": base.get("profile"),
+        "version": base.get("version") or 1,
+        "created_at": created,
+        "updated_at": updated,
+        "embedding_model": EMBEDDING_MODEL,
+        "embedding_version": embedding_version(),
+        "embedding_dim": base.get("embedding_dim"),
+        "index_fingerprint": index_fingerprint(),
+        "chunker_version": _CHUNKER_VERSION,
+        "indexed_at": base.get("indexed_at"),
+        "indexed_ts": _date_int(base.get("indexed_at")) or 0,
+        "ingest_job_id": base.get("ingest_job_id"),
+        # ---- 兄弟链：命中一片后可以向外扩读上下文 ----
+        "prev_chunk_id": prev_id,
+        "next_chunk_id": next_id,
+        "continued": bool(chunk.get("continued")),
+    }
+    # ---- 治理维度：从文档标签 / 文件夹推导，供检索过滤 ----
+    labels = derive_labels(base.get("tags"), str(base.get("folder") or ""))
+    # 显式传入的值优先于标签推导：接口调用方 / 入库链路常常直接给
+    # department、doc_status，如果还被「从标签猜出来」的空值覆盖掉，
+    # 草稿文档就会丢掉 draft 标记，检索侧的「排除草稿」直接失效。
+    for key in ("department", "project", "level", "doc_status"):
+        explicit = str(base.get(key) or "").strip()
+        if not explicit:
+            continue
+        if key == "level":
+            labels[key] = _LEVEL_ALIASES.get(explicit.lower(), explicit)
+        elif key == "doc_status":
+            labels[key] = _STATUS_WORDS.get(explicit, explicit)
+        else:
+            labels[key] = explicit
+    raw.update(
+        {
+            "tags": ",".join(_label_list(base.get("tags")))[:500],
+            "folder": str(base.get("folder") or "")[:200],
+            "department": labels["department"][:60],
+            "project": labels["project"][:60],
+            "level": labels["level"],
+            "doc_status": labels["doc_status"],
+        }
+    )
+    if chunk.get("low_confidence"):
+        raw["low_confidence"] = True
+    # 先清空值，再补回布尔（_clean_value 会把 False 当成空丢掉）
+    meta = _finalize_meta(raw)
+    if chunk.get("low_confidence"):
+        meta["low_confidence"] = True
+    # 必填字段兜底：没有意义也要有位置，值写默认（空串 / 0）
+    for key, default in _ALWAYS_KEYS.items():
+        if key not in meta:
+            meta[key] = default
+    return meta
+
+
+# ---------------------------- 父块存储 ----------------------------
+# 父块是「章节原文」，只用于取回上下文，不参与检索，所以不进向量库：
+# 给它算 embedding 是纯浪费，而且会让所有「按 k 召回」的计数失真。
+
+
+def save_parents(kb_id: str, document_id: str, parents: list[dict]) -> int:
+    """写入某文档的父块（覆盖同 id）。kb_id 必填。"""
+    if not parents:
+        return 0
+    target = str(kb_id or "").strip()
+    if not target:
+        raise ValueError("save_parents 必须显式指定 kb_id")
+    from src import db
+
+    written = 0
+    for item in parents:
+        index = item.get("index")
+        pid = parent_id_of(document_id, index)
+        if not pid:
+            continue
+        text = str(item.get("text") or "")
+        db.upsert("chunk_parents", "id", {
+            "id": pid,
+            "kb_id": target,
+            "document_id": document_id,
+            "parent_index": int(index or 0),
+            "title": str(item.get("title") or "")[:300],
+            "section": str(item.get("section") or "")[:300],
+            "section_path": str(item.get("section_path") or "")[:500],
+            "page": int(item.get("page") or 0),
+            "modality": str(item.get("modality") or "text"),
+            "chunks": int(item.get("chunks") or 0),
+            "chars": len(text),
+            "text": text,
+            "created": datetime.now().timestamp(),
+        })
+        written += 1
+    return written
+
+
+def get_parents(parent_ids: list[str], kb_id: str | None = None) -> dict[str, dict]:
+    """按 id 批量取父块，返回 {parent_id: row}。缺失的 id 直接不出现在结果里。"""
+    ids = [str(x) for x in (parent_ids or []) if str(x or "").strip()]
+    if not ids:
+        return {}
+    from src import db
+
+    result: dict[str, dict] = {}
+    # SQLite 变量上限 999，分批查
+    for start in range(0, len(ids), 400):
+        batch = ids[start:start + 400]
+        marks = ",".join("?" for _ in batch)
+        rows = db.query(
+            f"SELECT * FROM chunk_parents WHERE id IN ({marks})", tuple(batch)
+        )
+        for row in rows:
+            result[row["id"]] = row
+    return result
+
+
+def delete_parents(document_id: str, kb_id: str = "") -> int:
+    """删除某文档的全部父块。kb_id 必填。"""
+    target = str(kb_id or "").strip()
+    if not target:
+        raise ValueError("delete_parents 必须显式指定 kb_id")
+    from src import db
+
+    return db.delete(
+        "chunk_parents", "kb_id = ? AND document_id = ?", (target, document_id)
+    )
+
+
+def export_parents(kb_id: str) -> list[dict]:
+    """导出某库全部父块（随索引 bundle 一起迁移，否则换机后只有子块没有上下文）。"""
+    from src import db
+
+    target = str(kb_id or "").strip()
+    if not target:
+        raise ValueError("export_parents 必须显式指定 kb_id")
+    return db.query("SELECT * FROM chunk_parents WHERE kb_id = ?", (target,))
+
+
 def add_chunks(
     chunks: list[dict],
     document_id: str,
     filename: str,
     metadata: dict | None = None,
     kb_id: str = "",
+    parents: list[dict] | None = None,
 ) -> int:
-    """写入片段。kb_id 必填 —— 向量写入不允许隐式落到「当前库」。"""
+    """写入片段。kb_id 必填 —— 向量写入不允许隐式落到「当前库」。
+
+    `parents` 是 chunker.build_parents() 产出的父块：先落父块再写子块，
+    保证任何一条子块的 parent_id 都能立刻取到对应的上下文。
+    """
     if not chunks:
         return 0
     if not str(kb_id or "").strip():
@@ -349,33 +718,39 @@ def add_chunks(
 
     collection = get_collection(kb_id=kb_id, write=True)
     texts = [chunk["text"] for chunk in chunks]
-    base = metadata or {}
+    base = dict(metadata or {})
 
-    ids = [f"{document_id}_{i}" for i in range(len(chunks))]
-    metadatas = [
-        {
-            "document_id": document_id,
-            "source": filename,
-            "chunk_index": i,
-            "page": int(chunk.get("page", 0) or 0),
-            "section": str(chunk.get("section", "") or "")[:120],
-            "section_path": str(chunk.get("section_path", "") or "")[:200],
-            "modality": str(chunk.get("modality") or base.get("modality") or "text"),
-            "doc_type": str(base.get("doc_type") or "text"),
-            "indexed_at": str(base.get("indexed_at") or ""),
-            "indexed_ts": _date_int(base.get("indexed_at")) or 0,
-        }
-        for i, chunk in enumerate(chunks)
-    ]
+    if parents:
+        save_parents(kb_id, document_id, parents)
+
+    ids = [chunk_id_of(document_id, i, chunk) for i, chunk in enumerate(chunks)]
+    metadatas = []
+    for index, chunk in enumerate(chunks):
+        metadatas.append(
+            _chunk_metadata(
+                chunk,
+                index,
+                document_id,
+                filename,
+                base,
+                chunk_id=ids[index],
+                parent_id=parent_id_of(document_id, chunk.get("parent_index")),
+                prev_id=ids[index - 1] if index else "",
+                next_id=ids[index + 1] if index + 1 < len(ids) else "",
+            )
+        )
 
     # 分批写入（LangChain Chroma.add_texts 会用绑定的 Embeddings 自动向量化并 upsert）
-    for start in range(0, len(texts), _BATCH_SIZE):
-        end = start + _BATCH_SIZE
-        collection.add_texts(
-            texts=texts[start:end],
-            metadatas=metadatas[start:end],
-            ids=ids[start:end],
-        )
+    # 整段包在 embedding 闸门里：同一时刻最多 N 个任务在向量化，
+    # 免得批量入库把本地嵌入式模型或第三方接口打满。
+    with embed_slot():
+        for start in range(0, len(texts), _BATCH_SIZE):
+            end = start + _BATCH_SIZE
+            collection.add_texts(
+                texts=texts[start:end],
+                metadatas=metadatas[start:end],
+                ids=ids[start:end],
+            )
 
     bump_revision()
     return len(texts)

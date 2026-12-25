@@ -42,11 +42,6 @@ _DATE_HEAD_RE = re.compile(
     r"^(年|月|日|日期|时间|季度|周|date|month|year|period|时间戳)", re.I
 )
 
-_NUMERIC_HEAD_HINT = (
-    "数", "量", "额", "额", "价", "率", "占比", "金额", "收入", "成本", "人数",
-    "次数", "count", "amount", "value", "qty", "price", "rate", "total", "num",
-)
-
 _UNIT_SCALE = {"万": 1e4, "万元": 1e4, "亿": 1e8, "亿元": 1e8, "千元": 1e3}
 _CHANGE_UP = ("增长", "上升", "提高", "增加", "提升", "扩大", "高于")
 _CHANGE_DOWN = ("下降", "降低", "减少", "下滑", "缩小", "低于", "亏损")

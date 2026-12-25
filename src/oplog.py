@@ -112,6 +112,7 @@ def recent(
     user_id: str | None = None,
     kb_id: str | None = None,
     only_failed: bool = False,
+    trace: str | None = None,
 ) -> list[dict]:
     """倒序取最近的日志（只看当前文件，轮转后的历史文件不再回读）。"""
     if not OPLOG_FILE.exists():
@@ -138,6 +139,9 @@ def recent(
         rows = [r for r in rows if r.get("kb_id") == kb_id]
     if only_failed:
         rows = [r for r in rows if not r.get("ok")]
+    if trace:
+        # 按 trace_id 回捞：日志是「先读全量再过滤」，因为当前文件本来就要整读一遍
+        rows = [r for r in rows if str(r.get("trace") or "") == str(trace)]
     return list(reversed(rows))[:limit]
 
 

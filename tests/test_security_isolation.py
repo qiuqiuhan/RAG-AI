@@ -293,11 +293,6 @@ def main() -> None:
     auth.clear_remembered_session()
     check("退出后本机令牌文件删除", not auth.REMEMBER_FILE.exists())
 
-    app_src = Path(ROOT, "app.py").read_text(encoding="utf-8")
-    check("登录页提供保持登录选项", "在此设备保持登录" in app_src)
-    check("启动门自动恢复并续期", "resolve_session(token, renew=True)" in app_src)
-    check("退出登录清除本地令牌", "auth.clear_remembered_session()" in app_src)
-
     print(f"\n通过 {passed} 项，失败 {failed} 项")
     return None if failed == 0 else 1
 

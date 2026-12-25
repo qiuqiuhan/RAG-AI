@@ -22,7 +22,7 @@ import json
 import logging
 import threading
 from datetime import datetime
-from typing import Any, Callable
+from typing import Callable
 
 from src.config import (
     AUTH_KEYS,
@@ -36,7 +36,7 @@ from src.config import (
 log = logging.getLogger("myrag.migrations")
 
 # 当前代码期望的 schema 版本。新增迁移时 +1 并在 MIGRATIONS 末尾追加对应项。
-LATEST_VERSION = 1
+LATEST_VERSION = 2
 _VERSION_KEY = "schema_version"
 _AUDIT_TABLE = "schema_migrations"
 _LOCK = threading.RLock()
@@ -74,6 +74,14 @@ def ensure_columns(db) -> dict:
         "api_keys": {
             "expires_at": "TEXT NOT NULL DEFAULT ''",
             "rotated_at": "TEXT NOT NULL DEFAULT ''",
+        },
+        # 入库任务调度：阶段、已尝试次数、上限、错误分类、下次重试时间
+        "jobs": {
+            "stage": "TEXT NOT NULL DEFAULT ''",
+            "attempts": "INTEGER NOT NULL DEFAULT 0",
+            "max_attempts": "INTEGER NOT NULL DEFAULT 3",
+            "error_kind": "TEXT NOT NULL DEFAULT ''",
+            "next_attempt": "REAL",
         },
     }
     added: list[str] = []
@@ -208,6 +216,21 @@ def _down_001(db) -> dict:
     return {"note": "v1 为数据导入基线，不提供结构回滚；请用 backup.restore() 恢复快照"}
 
 
+def _up_002(db) -> dict:
+    """v2：给 jobs 表补上「阶段 / 重试 / 死信」所需字段。
+
+    老库的 jobs 表只有 status/message，没有 attempts 之类；不补列就会在
+    「任务失败后自动重试」这条路径上直接报 SQL 错误。补列全部带默认值，
+    历史任务按 attempts=0 处理，重试上限沿用默认 3。
+    """
+    report = ensure_columns(db)
+    return {"columns_added": report.get("columns_added", [])}
+
+
+def _down_002(db) -> dict:
+    return {"note": "补列迁移不提供回滚：SQLite 删列要重建表，风险大于收益"}
+
+
 def _migration(version: int, name: str, up: Callable, down: Callable, note: str = "") -> dict:
     return {"version": version, "name": name, "up": up, "down": down, "note": note}
 
@@ -217,6 +240,10 @@ MIGRATIONS = (
     _migration(
         1, "legacy_json_import", _up_001, _down_001,
         "把 JSON 时代的用户/会话/Key/知识库导入数据库（保留 JSON 原件）",
+    ),
+    _migration(
+        2, "ingest_job_scheduling", _up_002, _down_002,
+        "jobs 表补 stage / attempts / max_attempts / error_kind / next_attempt",
     ),
 )
 

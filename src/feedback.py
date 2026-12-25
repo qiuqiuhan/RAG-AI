@@ -22,8 +22,6 @@ from src.config import (
     FEEDBACK_MAX_BYTES,
 )
 
-REASONS = ["答案错误", "引用不准确", "答非所问", "内容过时", "其他"]
-
 _BAD = {"bad"}
 _GOOD = {"good"}
 

@@ -277,7 +277,12 @@ def test_strategies() -> None:
     for name in chunker.STRATEGIES:
         chunks = chunker.chunk_blocks(blocks, size, overlap, strategy=name)
         check(f"{name}：有产出", bool(chunks))
-        check(f"{name}：片段不超长（允许少量前缀）", all(len(c["text"]) <= size + 80 for c in chunks),
+        if name == "code":
+            # 代码策略优先「符号完整」，长度上限是 max_size 而不是 chunk_size
+            ceiling = chunker.CHUNK_MAX_SIZE
+        else:
+            ceiling = size + 80  # 允许标题前缀等少量额外字符
+        check(f"{name}：片段不超长（允许少量前缀）", all(len(c["text"]) <= ceiling for c in chunks),
               str(max((len(c["text"]) for c in chunks), default=0)))
         check(f"{name}：不产生空片段", all(c["text"].strip() for c in chunks))
         check(f"{name}：都带 section_path", all("section_path" in c for c in chunks))
@@ -437,7 +442,10 @@ def test_sheet_files() -> None:
 
     for strategy in chunker.STRATEGIES:
         chunks = chunker.chunk_blocks(blocks[:1] + blocks[1:2], 360, 60, strategy=strategy)
-        heads = [c for c in chunks if c["text"].startswith("| 序号 | 物料 |")]
+        # 表头不能被写死成 "| 序号 | 物料 |"：解析层会在首列补「行号」，
+        # 这里直接取原块第一行，表头是否重复才真的验得住
+        header_line = blocks[1]["text"].split("\n")[0]
+        heads = [c for c in chunks if c["text"].startswith(header_line)]
         total = [c for c in chunks if c["modality"] == "table"]
         check(
             f"{strategy}：表格片段都带表头",
@@ -478,6 +486,90 @@ def test_sheet_limits() -> None:
     check("表头仍然存在", "| 序号 | 内容 |" in text)
 
 
+def make_long_table_docx(rows: int = 39) -> bytes:
+    """含一张 39 行长表的 Word：长表超过切片长度，走的是「按行切并重复表头」分支。"""
+    doc = Document()
+    doc.add_heading("1 明细", level=1)
+    doc.add_paragraph("下表列出全部明细行。")
+    table = doc.add_table(rows=rows + 1, cols=3)
+    for col, title in enumerate(["编号", "项目", "说明"]):
+        table.cell(0, col).text = title
+    for index in range(1, rows + 1):
+        table.cell(index, 0).text = f"NO-{index:03d}"
+        table.cell(index, 1).text = f"项目{index}"
+        table.cell(index, 2).text = f"这是第 {index} 行的详细说明文字"
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    return buffer.getvalue()
+
+
+def make_long_table_markdown(rows: int = 39) -> bytes:
+    lines = ["# 明细", "", "下表列出全部明细行。", "", "## 参数表", "",
+             "| 编号 | 项目 | 说明 |", "| --- | --- | --- |"]
+    for index in range(1, rows + 1):
+        lines.append(f"| NO-{index:03d} | 项目{index} | 这是第 {index} 行的详细说明文字 |")
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def test_semantic_with_long_table() -> None:
+    """语义策略遇到长表格必须能入库，且表头不丢。
+
+    历史问题：_chunk_semantic 把表格片段（dict）当成句子塞进句子流，
+    _semantic_segments 再对每个「句子」调 .strip() → AttributeError，
+    结果是含长表的 md/word/pdf 一旦切到语义策略就 500，前端一直挂在
+    「待重建 / 入库失败」。
+    """
+    print("[9] 语义策略 + 长表格")
+    size, overlap = 300, 60
+    cases = {
+        "table.md": make_long_table_markdown(),
+        "table.docx": make_long_table_docx(),
+    }
+
+    for name, payload in cases.items():
+        blocks = document_loader.load_blocks(name, payload)
+        table_blocks = [b for b in blocks if b["modality"] == "table"]
+        check(f"{name}：解析出表格块", bool(table_blocks), str(len(blocks)))
+        if not table_blocks:
+            continue
+        header_line = table_blocks[0]["text"].split("\n")[0].strip()
+
+        try:
+            chunks = chunker.chunk_blocks(blocks, size, overlap, strategy="semantic")
+        except Exception as exc:  # 这里曾经就是 AttributeError
+            check(f"{name}：语义策略不抛异常", False, f"{type(exc).__name__}: {exc}")
+            continue
+        check(f"{name}：语义策略不抛异常", True)
+
+        table_chunks = [c for c in chunks if c["modality"] == "table"]
+        check(f"{name}：长表被切成多块", len(table_chunks) >= 2, str(len(table_chunks)))
+        check(
+            f"{name}：每个表格片段都重复表头",
+            table_chunks and all(c["text"].startswith(header_line) for c in table_chunks),
+            str([c["text"][:24] for c in table_chunks][:2]),
+        )
+        check(
+            f"{name}：表格片段不掺正文",
+            all("下表列出全部明细行" not in c["text"] for c in table_chunks),
+        )
+        check(
+            f"{name}：表格内容没丢行",
+            sum(c["text"].count("| NO-") for c in table_chunks) >= 39,
+            str(sum(c["text"].count("| NO-") for c in table_chunks)),
+        )
+        check(f"{name}：片段都不超硬上限",
+              all(len(c["text"]) <= chunker.CHUNK_MAX_SIZE for c in chunks),
+              str(max((len(c["text"]) for c in chunks), default=0)))
+
+    # 小表（不超过切片长度）也整块保留，不被语义断点劈开
+    small = [{"text": "| 型号 | 分辨率 |\n| --- | --- |\n| SC-55 | 1920x1080 |\n| SC-56 | 3840x2160 |",
+              "page": 1, "section": "2 参数", "section_path": "2 参数", "modality": "table"}]
+    small_chunks = chunker.chunk_blocks(small, size, overlap, strategy="semantic")
+    check("小表整块保留（不按句子拆）",
+          len(small_chunks) == 1 and small_chunks[0]["text"].startswith("| 型号 | 分辨率 |"),
+          str([c["text"][:20] for c in small_chunks]))
+
+
 def main() -> int:
     test_pdf_table()
     test_structure()
@@ -487,6 +579,7 @@ def main() -> int:
     test_strategy_switch()
     test_sheet_files()
     test_sheet_limits()
+    test_semantic_with_long_table()
 
     print(f"\n通过 {passed} 项，失败 {failed} 项")
     return 1 if failed else 0

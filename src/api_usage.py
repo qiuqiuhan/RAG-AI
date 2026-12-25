@@ -111,7 +111,9 @@ def record(
         pass
 
 
-def recent(limit: int = 100, *, user_id: str = "", endpoint: str = "") -> list[dict]:
+def recent(
+    limit: int = 100, *, user_id: str = "", endpoint: str = "", trace: str = ""
+) -> list[dict]:
     clauses, params = [], []
     if user_id:
         clauses.append("user_id=?")
@@ -119,6 +121,9 @@ def recent(limit: int = 100, *, user_id: str = "", endpoint: str = "") -> list[d
     if endpoint:
         clauses.append("endpoint=?")
         params.append(endpoint)
+    if trace:
+        clauses.append("trace=?")
+        params.append(trace)
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     rows = db.query(
         f"SELECT * FROM api_call_logs{where} ORDER BY epoch DESC LIMIT ?",

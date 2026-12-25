@@ -1,4 +1,4 @@
-"""企业集成自检：八项能力的签名、解析、入库、隔离与降级。
+"""企业集成自检：各接入源的签名、解析、入库、隔离与降级。
 
     .venv/Scripts/python.exe tests/test_integrations.py
 
@@ -524,11 +524,17 @@ def test_mcp() -> None:
 def test_status() -> None:
     print("\n[状态与降级]")
     status = I.status()
-    check("八项状态齐全", len(status["items"]) == 8, str(list(status["items"])))
+    check("各源状态齐全", len(status["items"]) == len(store.CATALOG), str(list(status["items"])))
     check("状态里没有明文密钥", "s3cr3t" not in json.dumps(status, ensure_ascii=False), "泄漏了 secret")
 
     summary = I.summary()
-    check("摘要统计已配置项", summary["total"] == 8 and summary["configured"] >= 1, str(summary))
+    # 不断言具体项数：目录会随接入的源增加（邮件/数据库/REST/内部系统/MCP…），
+    # 只要求「状态覆盖全部目录项」且已配置的被统计到。
+    check(
+        "摘要统计已配置项",
+        summary["total"] == len(store.CATALOG) and summary["configured"] >= 1,
+        str(summary),
+    )
     check("摘要含项名", isinstance(summary["names"], list))
 
     check("MCP 测试返回工具", I.test("mcp")["ok"])

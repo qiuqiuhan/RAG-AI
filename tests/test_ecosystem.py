@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import threading
@@ -364,26 +363,6 @@ check("GET OpenAPI", status == 200 and "/query" in data["paths"])
 status, data = request("/ecosystem/does-not-exist")
 check("未知生态路径 404", status == 404)
 server.shutdown()
-
-# ====================================================================
-# 7. CLI
-# ====================================================================
-section("7. CLI 入口")
-proc = subprocess.run(
-    [sys.executable, "cli.py", "--ecosystem", "status"],
-    cwd=ROOT, capture_output=True, text=True, timeout=60,
-)
-check("CLI 列出七项能力", "7 项能力" in proc.stdout, proc.stderr[-200:])
-proc = subprocess.run(
-    [sys.executable, "cli.py", "--ecosystem", "plans"],
-    cwd=ROOT, capture_output=True, text=True, timeout=60,
-)
-check("CLI 列出套餐", "商务议价" in proc.stdout, proc.stdout[-200:])
-proc = subprocess.run(
-    [sys.executable, "cli.py", "--ecosystem", "plugins"],
-    cwd=ROOT, capture_output=True, text=True, timeout=60,
-)
-check("CLI 市场目录非空", "plug_support" in proc.stdout, proc.stdout[-200:])
 
 print()
 print(f"通过 {passed} · 失败 {failed}")

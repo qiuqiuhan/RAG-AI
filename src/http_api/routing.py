@@ -18,13 +18,17 @@ from dataclasses import dataclass, field
 
 
 def _pattern_to_regex(p: str) -> str:
-    """把路径模式转成正则片段。"*" 在开头/结尾之外出现时表示 startswith(前) and endswith(后)。"""
+    """把路径模式转成正则片段。
+
+    "*" 匹配任意字符（含 /），出现多段时逐段拼接：
+        "/stats/*"            → "/stats/.*"              （前缀匹配）
+        "/documents/*/versions" → "/documents/.*/versions"（前+后缀匹配）
+        "/documents/*/image/*"  → "/documents/.*/image/.*"（两段通配）
+    外层统一加 ^...$，所以 .* 不会跨出整条路径。
+    """
     if "*" not in p:
         return re.escape(p)
-    before, after = p.split("*", 1)
-    if after:
-        return "(?=" + re.escape(before) + ").*" + re.escape(after) + "$"
-    return re.escape(before) + ".*$"
+    return ".*".join(re.escape(piece) for piece in p.split("*"))
 
 
 @dataclass(frozen=True)
@@ -69,7 +73,24 @@ GET_ROUTES: tuple[Route, ...] = (
 
     Route("GET", "/ops/*", "_r_get_ops_prefix", 'path.startswith("/ops/")'),
 
+    Route("GET", "/documents/*/content", "_r_get_documents_content", 'path.startswith("/documents/") and path.endswith("/content")'),
+
     Route("GET", "/documents/*/versions", "_r_get_documents_versions", 'path.startswith("/documents/") and path.endswith("/versions")'),
+
+    # 原文下载：返回二进制流（attachment），不是 JSON。引用条上的「下载」走这里
+    Route("GET", "/documents/*/file", "_r_get_documents_file", 'path.startswith("/documents/") and path.endswith("/file")'),
+
+    # OCR 原图：识别文本取自哪张图，回看时按 image_id 取原图
+    Route("GET", "/documents/*/image/*", "_r_get_documents_image", 'path.startswith("/documents/") and "/image/" in path'),
+
+    # 远程文档（SSH 只读共享）：主列表、本机共享设置、远端目录与在线正文
+    Route("GET", "/remote/hosts", "_r_get_remote_hosts", 'path == "/remote/hosts"'),
+
+    Route("GET", "/remote/share", "_r_get_remote_share", 'path == "/remote/share"'),
+
+    Route("GET", "/remote/hosts/*/files", "_r_get_remote_hosts_files", 'path.startswith("/remote/hosts/") and path.endswith("/files")'),
+
+    Route("GET", "/remote/hosts/*/content", "_r_get_remote_hosts_content", 'path.startswith("/remote/hosts/") and path.endswith("/content")'),
 
     Route("GET", "/versions", "_r_get_versions", 'path == "/versions"'),
 
@@ -81,7 +102,7 @@ GET_ROUTES: tuple[Route, ...] = (
 
     Route("GET", "/graph", "_r_get_graph", 'path == "/graph"'),
 
-    # 与旧版 Streamlit 完全同一套渲染：src/nebula.py 的交互画布
+    # 星云图谱：src/nebula.py 的交互画布
     Route("GET", "/graph/nebula", "_r_get_graph_nebula", 'path == "/graph/nebula"'),
 
     Route("GET", "/graph/search", "_r_get_graph_search", 'path == "/graph/search"'),
@@ -137,6 +158,11 @@ GET_ROUTES: tuple[Route, ...] = (
 
     Route("GET", "/system_logs", "_r_get_system_logs", 'path == "/system_logs"'),
 
+    # 指令级链路回放：给 X-Request-Id 返回的 trace_id，还原这次请求的全过程
+    Route("GET", "/traces", "_r_get_traces", 'path == "/traces"'),
+
+    Route("GET", "/traces/*", "_r_get_traces_prefix", 'path.startswith("/traces/")'),
+
     Route("GET", "/rbac", "_r_get_rbac", 'path == "/rbac"'),
 
     Route("GET", "/circuit/status", "_r_get_circuit_status", 'path == "/circuit/status"'),
@@ -156,6 +182,11 @@ GET_ROUTES: tuple[Route, ...] = (
     Route("GET", "/eval/runs/*", "_r_get_eval_runs_prefix", 'path.startswith("/eval/runs/")'),
 
     Route("GET", "/integrations", "_r_get_integrations", 'path == "/integrations"'),
+
+    # 数据浏览：左侧源清单 + 某个源的条目清单（只读）。必须排在 /integrations/* 前面
+    Route("GET", "/integrations/browse", "_r_get_integrations_browse", 'path == "/integrations/browse"'),
+
+    Route("GET", "/integrations/browse/*", "_r_get_integrations_browse_prefix", 'path.startswith("/integrations/browse/")'),
 
     Route("GET", "/integrations/*", "_r_get_integrations_prefix", 'path.startswith("/integrations/")'),
 
@@ -224,7 +255,14 @@ POST_ROUTES: tuple[Route, ...] = (
 
     Route("POST", "/upload", "_r_post_upload", 'parsed.path == "/upload"'),
 
+    Route("POST", "/upload/batch", "_r_post_upload_batch", 'parsed.path == "/upload/batch"'),
+
+    # 文档状态（撤回 / 草稿 / 归档 / 发布）：撤回改动登记表标签即刻生效，不必重建索引
+    Route("POST", "/documents/*/status", "_r_post_documents_status", 'parsed.path.startswith("/documents/") and parsed.path.endswith("/status")'),
+
     Route("POST", ("/query", "/search"), "_r_post_query_search", 'parsed.path in ("/query", "/search")'),
+
+    Route("POST", "/query/plan", "_r_post_query_plan", 'parsed.path == "/query/plan"'),
 
     Route("POST", "/knowledge_bases", "_r_post_knowledge_bases", 'parsed.path == "/knowledge_bases"'),
 
@@ -309,6 +347,17 @@ POST_ROUTES: tuple[Route, ...] = (
 
     Route("POST", "/memories", "_r_post_memories", 'parsed.path == "/memories"'),
 
+    Route("POST", "/workflows", "_r_post_workflows", 'parsed.path == "/workflows"'),
+
+    # 远程文档：保存主机、测试连接、复制到本机、保存本机共享设置
+    Route("POST", "/remote/hosts", "_r_post_remote_hosts", 'parsed.path == "/remote/hosts"'),
+
+    Route("POST", "/remote/hosts/*/test", "_r_post_remote_hosts_test", 'parsed.path.startswith("/remote/hosts/") and parsed.path.endswith("/test")'),
+
+    Route("POST", "/remote/hosts/*/copy", "_r_post_remote_hosts_copy", 'parsed.path.startswith("/remote/hosts/") and parsed.path.endswith("/copy")'),
+
+    Route("POST", "/remote/share", "_r_post_remote_share", 'parsed.path == "/remote/share"'),
+
     Route("POST", "/workflows/run", "_r_post_workflows_run", 'parsed.path == "/workflows/run"'),
 
     Route("POST", "/memories/extract", "_r_post_memories_extract", 'parsed.path == "/memories/extract"'),
@@ -323,6 +372,10 @@ POST_ROUTES: tuple[Route, ...] = (
     Route("POST", "/users", "_r_post_users", 'parsed.path == "/users"'),
 
     Route("POST", "/jobs/*/cancel", "_r_post_jobs_cancel", 'parsed.path.startswith("/jobs/") and parsed.path.endswith("/cancel")'),
+
+    Route("POST", "/jobs/*/retry", "_r_post_jobs_retry", 'parsed.path.startswith("/jobs/") and parsed.path.endswith("/retry")'),
+
+    Route("POST", "/jobs/*/resolve", "_r_post_jobs_resolve", 'parsed.path.startswith("/jobs/") and parsed.path.endswith("/resolve")'),
 
     Route("POST", "/decisions/team", "_r_post_decisions_team", 'parsed.path == "/decisions/team"'),
 
@@ -356,6 +409,10 @@ DELETE_ROUTES: tuple[Route, ...] = (
     Route("DELETE", "/graph", "_r_delete_graph", 'path == "/graph"'),
 
     Route("DELETE", "/memories/*", "_r_delete_memories_prefix", 'path.startswith("/memories/")'),
+
+    Route("DELETE", "/workflows/*", "_r_delete_workflows_prefix", 'path.startswith("/workflows/")'),
+
+    Route("DELETE", "/remote/hosts/*", "_r_delete_remote_hosts_prefix", 'path.startswith("/remote/hosts/")'),
 
     Route("DELETE", "/chats/*", "_r_delete_chats_prefix", 'path.startswith("/chats/")'),
 

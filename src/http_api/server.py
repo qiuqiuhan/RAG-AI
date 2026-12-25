@@ -3,87 +3,15 @@
 from __future__ import annotations
 
 import argparse
-import base64
-import email
-import json
-import os
-import socket
 import sys
 import time
-import uuid
-from email import policy
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from http.server import ThreadingHTTPServer
 
-from src.config import (
-    AGENT_MAX_STEPS,
-    AUTH_ENABLED,
-    EMBEDDING_MODEL,
-    MAX_UPLOAD_MB,
-    MIN_RERANK_SCORE,
-    MIN_SIMILARITY,
-    RATE_LIMIT_BURST,
-    RATE_LIMIT_RPM,
-    TOP_K,
-    USE_RERANKER,
-)
-from src import access, api_keys, auth, jobs, models, oplog, ratelimit, tracing
-from src import profile as profilemod
-from src import cache as qa_cache
-from src import kb
-from src.ingest import (
-    delete_document,
-    ingest_uploaded_file,
-    list_documents,
-    rebuild_index,
-)
-from src.rag import answer_question, RAGError
-from src.retriever import retrieve
-from src.advanced_rag import MODE_LABELS, normalize_mode, retrieve_advanced
-from src import chunker
-from src.vector_store import count_chunks, drop_kb_cache, EmbeddingError, backend_info
-from src import skills as skillstore
-from src.agent import registry as tool_registry
-from src.agent.loop import collect_agent
-from src.agent.types import ToolContext
-from src.skills import answer_skill
-from src import db, evalkit, telemetry
-from src import stats as statsmod
-from src import versions as versionstore
-from src import summaries as summarystore
-from src import kg as kgstore
-from src import nebula
-from src import chats as chatstore
-from src import workflows as workflowstore
-from src import memory as memorystore
-from src import api_usage, usage as usagestore, rbac, log_viewer
-from src import faithfulness, resilience, backup, migrations, vector_store as vsstore
-from src import knowledge_ops as opsstore
-from src import integrations as integ
-from src import decisions as decisionstore
-from src.decisions import analytics as decanalytics
-from src import ecosystem as ecosys
-from src.ecosystem import billing as ecbilling
-from src.ecosystem import developer as ecdeveloper
-from src.ecosystem import market as ecmarket
-from src.ecosystem import store as ecstore
-from src.ecosystem import tenant as ectenant
-from src import frontier as frontstore
-from src.retrieval_result import parse_hits, parse_result, score_of
-from src.frontier import store as frstore
-from src.frontier import agentic as fragentic
-from src.frontier import evaluation as freval
-from src.frontier import graphrag as frgraph
-from src.frontier import multimodal as frmedia
-from src.frontier import swarm as frswarm
 from src.logging_setup import get_logger
 
 _log = get_logger("api")
-_web_log = get_logger("web")
 
-MAX_BODY = int(MAX_UPLOAD_MB * 1024 * 1024) + 1024 * 1024
 
-_SETTINGS_RETRIEVAL_KEY = "retrieval_settings"
 from .base import is_client_gone
 from .handler import Handler
 
@@ -112,13 +40,44 @@ def main() -> None:
     args = parser.parse_args()
 
     server = LoggedHTTPServer((args.host, args.port), Handler)
+    # 跨电脑文档共享：上次开启过「本机共享」时自动拉起内嵌 SSH 只读服务
+    try:
+        from src import remote_share
+
+        remote_share.auto_start()
+    except Exception as exc:  # 共享启动失败不能影响主 API
+        log.warning("SSH 只读共享自动启动失败：%s", exc)
     log.info("API 启动 %s:%s", args.host, args.port)
     print(f"MyRAG API 已启动： http://{args.host}:{args.port}")
     print("  GET  /health     GET /documents     GET /metrics")
     print("  POST /query      POST /search      POST /upload      DELETE /documents/<id>")
+    # 嵌入模型加载要几十秒（导入 torch + 载权重），放后台线程先热起来，
+    # 否则用户第一次点「同步」会卡在 50 秒上；预热失败不影响主服务。
+    try:
+        import threading
+
+        def _warm_embedding() -> None:
+            try:
+                from src.vector_store import embed_texts
+
+                started = time.time()
+                embed_texts(["预热"])
+                log.info("嵌入模型预热完成，耗时 %.1fs", time.time() - started)
+            except Exception as exc:
+                log.warning("嵌入模型预热失败（不影响使用，首次同步时会再试）：%s", exc)
+
+        threading.Thread(target=_warm_embedding, name="warm-embedding", daemon=True).start()
+    except Exception as exc:
+        log.warning("嵌入模型预热线程没起来：%s", exc)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\n已停止。")
     finally:
+        try:
+            from src import remote_share
+
+            remote_share.stop_server()
+        except Exception:
+            pass
         server.server_close()
