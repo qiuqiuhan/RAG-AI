@@ -102,3 +102,59 @@ def get(url: str, **kwargs) -> dict:
 
 def post(url: str, payload: dict | None = None, **kwargs) -> dict:
     return request("POST", url, payload=payload, **kwargs)
+
+
+def request_bytes(
+    url: str,
+    headers: dict | None = None,
+    timeout: float | None = None,
+    retry: int | None = None,
+    max_bytes: int = 80 * 1024 * 1024,
+) -> bytes:
+    """下载二进制（文档附件、导出产物）。语义与 request 一致：只对网络/5xx/429 重试。
+
+    `max_bytes` 是硬上限：企业云盘里动辄几个 G 的视频，拉下来只会把进程撑爆。
+    """
+    if not str(url or "").strip():
+        raise HttpError("下载地址为空")
+    head = {"Accept": "*/*"}
+    head.update({k: str(v) for k, v in (headers or {}).items() if v is not None})
+
+    attempts = max(0, int(INTEGRATIONS_RETRY if retry is None else retry)) + 1
+    wait = float(INTEGRATIONS_TIMEOUT if timeout is None else timeout)
+    last: Exception | None = None
+
+    for attempt in range(attempts):
+        request_obj = urllib.request.Request(str(url).strip(), headers=head, method="GET")
+        try:
+            with urllib.request.urlopen(
+                request_obj, timeout=wait, context=ssl.create_default_context()
+            ) as resp:
+                length = int(resp.headers.get("Content-Length") or 0)
+                if length and length > max_bytes:
+                    raise HttpError(f"文件过大（{length / 1024 / 1024:.1f} MB），已跳过")
+                data = resp.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise HttpError(f"文件超过 {max_bytes / 1024 / 1024:.0f} MB，已跳过")
+                return data
+        except HttpError:
+            raise
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", "replace")[:300]
+            except Exception:
+                pass
+            if exc.code in (429, 500, 502, 503, 504) and attempt + 1 < attempts:
+                last = HttpError(f"HTTP {exc.code}", exc.code, detail)
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            raise HttpError(f"下载失败 HTTP {exc.code}：{detail or exc.reason}", exc.code, detail) from exc
+        except (urllib.error.URLError, socket.timeout, TimeoutError) as exc:
+            last = HttpError(f"连不上：{getattr(exc, 'reason', exc)}")
+            if attempt + 1 < attempts:
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            raise last from exc
+
+    raise last or HttpError("下载失败")

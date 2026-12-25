@@ -28,7 +28,7 @@ from src.config import (
     INTEGRATIONS_REPLY_CHARS,
 )
 from src.integrations import signatures, sink, store
-from src.integrations.http import HttpError, post
+from src.integrations.http import post
 
 HELP_TEXT = (
     "我接的是公司知识库，直接发问题就行。\n"
