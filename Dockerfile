@@ -1,4 +1,4 @@
-# MyRAG AI 单镜像：Streamlit 界面 + HTTP 接口 + 任务 worker 共用一份代码，
+# MyRAG AI 单镜像：Vue 前台（web/dist）+ HTTP 接口 + 任务 worker 共用一份代码，
 # 由 docker-compose 里的 command 决定各容器跑哪个入口。
 #
 # 镜像体积说明：sentence-transformers + torch + chromadb 约 3~4GB。

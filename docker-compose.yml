@@ -5,7 +5,7 @@
 #   界面 http://localhost:8501     接口 http://localhost:8600/health
 #
 # 三个容器分工：
-#   app      Streamlit 界面 + HTTP 接口（自带一个 worker 兜底）
+#   app      Vue 前台 + HTTP 接口（自带一个 worker 兜底）
 #   worker   只跑后台任务，解析大文件时不会跟界面抢 CPU，可 --scale worker=3
 #   db/redis 业务数据与缓存/队列
 #

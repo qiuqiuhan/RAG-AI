@@ -46,10 +46,8 @@ if [ "$START_API" = "1" ]; then
 fi
 
 if [ "$START_UI" = "1" ]; then
-    streamlit run app.py \
-        --server.address 0.0.0.0 \
-        --server.port "$UI_PORT" \
-        --server.headless true &
+    # Vue 前台（web/dist）静态托管到 UI_PORT，并把 /api/* 反代给本机 API
+    python serve_web.py --host 0.0.0.0 --port "$UI_PORT" --api-port "$API_PORT" &
     UI_PID=$!
     echo "[entrypoint] 界面已启动 :$UI_PORT"
 fi
