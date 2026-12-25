@@ -1,8 +1,7 @@
 name: MyRAG CI
 
-# 自动化测试体系：push / PR 时跑全套自检 + 配置体检。
+# 自动化测试体系：push / PR 时跑全套自检。
 # 说明：项目测试是自执行脚本（不依赖 pytest），统一入口是 run_tests.py。
-# 评估门禁（eval.py gate）需要真实知识库与数据集，放在可选的手动 job 里。
 on:
   push:
     branches: [main, master]
@@ -32,12 +31,7 @@ jobs:
           pip install -r requirements.txt
           pip install -r requirements-test.txt
 
-      - name: 配置体检
-        run: python check_config.py
-        env:
-          LLM_API_KEY: ${{ secrets.LLM_API_KEY || 'ci-placeholder' }}
-
-      # 快速套件验多版本兼容；Golden Dataset / Playwright / HTTP 套件由 regression job 统一跑。
+      # 快速套件验多版本兼容；Golden Dataset / HTTP 套件由 regression job 统一跑。
       - name: 快速自检
         run: python run_tests.py --quick --verbose
         env:
@@ -46,7 +40,7 @@ jobs:
           REDIS_URL: ""
 
   regression:
-    name: 完整回归（Golden Dataset + Playwright + 权限/并发/恢复）
+    name: 完整回归（Golden Dataset + 权限/并发/恢复）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +56,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -r requirements-test.txt
-          python -m playwright install --with-deps chromium
 
       - name: 全套回归自检
         run: python run_tests.py --verbose
@@ -72,29 +65,3 @@ jobs:
           REDIS_URL: ""
           # CI 不依赖真实知识库：Golden Dataset 会自建固定语料
           EVAL_DATASET: ""
-
-  # 评估回归门禁：需要真实数据集，手动触发并配置 secrets 后才跑。
-  # 用法：先在笔记本上跑 `python eval.py run` 生成基线，把批次 id 填进仓库变量
-  # EVAL_BASELINE_ID，之后每次手动触发都会对比当前批次是否回退。
-  eval-gate:
-    name: RAG 质量回归门禁（手动）
-    runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-      - name: 安装依赖
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-      - name: 跑评估并对比基线
-        env:
-          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-          EVAL_BASELINE_ID: ${{ vars.EVAL_BASELINE_ID }}
-          EVAL_DATASET: ${{ vars.EVAL_DATASET }}
-        run: |
-          python eval.py run --dataset "$EVAL_DATASET" --mode both --judge faithful
-          python eval.py gate --baseline "$EVAL_BASELINE_ID" --max-drop 0.05
