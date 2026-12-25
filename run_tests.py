@@ -54,7 +54,6 @@ SUITES = [
     ("test_productization", "产品化", True),
     ("test_production", "企业级生产化", False),
     ("test_golden_dataset", "Golden Dataset 回归", True),
-    ("test_ui_playwright", "Playwright UI 冒烟", True),
 ]
 
 

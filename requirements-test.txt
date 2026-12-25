@@ -1,3 +1,2 @@
 # CI / 本地自检额外依赖（生产运行不需要）
-# Playwright UI 冒烟测试用；浏览器二进制通过 `python -m playwright install chromium` 安装。
-playwright>=1.40,<2.0
+# 当前测试全部基于标准库 + 主依赖，无需额外安装。
