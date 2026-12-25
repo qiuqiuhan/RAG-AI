@@ -164,36 +164,119 @@ textarea {
   background: var(--apple-grey);
 }
 
-/* 三栏各自是一张浮起来白卡：画布只负责留白 */
+/* 三栏各自是一张浮起来白卡：画布只负责留白。
+   列宽全部走变量，收起侧栏 / 收起助手 / 收起内容区只改变量，
+   grid-template-columns 每一列都是「长度 + 百分比」，浏览器能逐列插值，
+   所以是滑过去而不是跳一档。 */
 .work {
+  --rail-w: 268px;
+  --aside-w: 430px;
+  --gap: 18px;
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 268px minmax(0, 1fr) 430px;
-  gap: 18px;
+  grid-template-columns:
+    var(--rail-w)
+    minmax(0, calc(100% - var(--rail-w) - var(--aside-w) - 2 * var(--gap)))
+    minmax(var(--aside-w), var(--aside-w));
+  gap: var(--gap);
   /* 收展侧栏时列宽滑动过去，而不是瞬间跳一档 */
-  transition: grid-template-columns var(--dur-move) var(--ease-move);
+  transition: grid-template-columns 480ms var(--ease-move);
 }
 
 .work.is-full {
-  grid-template-columns: 268px minmax(0, 1fr);
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
 }
 
 .work.is-rail {
-  grid-template-columns: 76px minmax(0, 1fr) 430px;
-}
-
-.work.is-rail.is-full {
-  grid-template-columns: 76px minmax(0, 1fr);
+  --rail-w: 76px;
 }
 
 /* AI 助手收起：第三列从 430px 滑到 56px 的窄条，只留一个展开按钮 */
 .work.is-assist-off {
-  grid-template-columns: 268px minmax(0, 1fr) 56px;
+  --aside-w: 56px;
 }
 
-.work.is-rail.is-assist-off {
-  grid-template-columns: 76px minmax(0, 1fr) 56px;
+/* 内容区收起：中间列滑到 0，助手列接手整块宽度。
+   负 margin 抵掉中间那个已经空掉的 gap，让助手卡左侧仍与侧栏保持一个 gap。
+   收起时内容先淡出（480ms 的宽度收敛里，文字重排已经看不见了）。 */
+.work.is-stage-off {
+  grid-template-columns:
+    var(--rail-w)
+    minmax(0, 0px)
+    minmax(0, calc(100% - var(--rail-w) - 2 * var(--gap)));
+}
+
+.work.is-stage-off > .aside {
+  margin-left: calc(-1 * var(--gap));
+}
+
+.work.is-stage-off .stage {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 160ms var(--ease-emphasis), visibility 0s linear 480ms;
+}
+
+/* ------------------------------------------------------------ 主区舞台
+   左侧是当前页面，右侧是文档查看分栏。
+   查看分栏常驻 DOM：收起时宽度为 0，展开时用 width / margin / opacity 过渡，
+   始终只有外面这 3 列网格，侧栏收缩才能和分栏展开同时丝滑进行。 */
+.stage {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  /* 内容区收展：宽度由列宽带动，这里只管内容的进出场 */
+  transition: opacity 260ms var(--ease-emphasis), visibility 0s;
+}
+
+.stage > .main {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.stage > .viewer {
+  flex: 0 0 auto;
+  width: 0;
+  margin-left: 0;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(18px) scale(0.985);
+  pointer-events: none;
+  transition: width 480ms var(--ease-move), margin-left 480ms var(--ease-move),
+    opacity 280ms var(--ease-emphasis), transform 480ms var(--ease-move),
+    visibility 0s linear 480ms;
+  will-change: width, transform, opacity;
+}
+
+.stage > .viewer.is-open {
+  width: calc(50% - 9px);
+  margin-left: 18px;
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  pointer-events: auto;
+  transition: width 480ms var(--ease-move), margin-left 480ms var(--ease-move),
+    opacity 320ms var(--ease-emphasis) 80ms, transform 480ms var(--ease-move),
+    visibility 0s;
+}
+
+/* 查看文档打开时，AI 助手从右侧轻轻浮入，与分栏展开同步 */
+@keyframes assistant-pop {
+  from {
+    opacity: 0;
+    transform: translateX(22px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.work.is-viewer > .aside {
+  animation: assistant-pop 480ms var(--ease-move) 50ms both;
 }
 
 .work.is-rail .side .brand-name,
@@ -256,21 +339,21 @@ textarea {
 
 @media (max-width: 1240px) {
   .work {
-    grid-template-columns: 244px minmax(0, 1fr) 380px;
-    gap: 14px;
-  }
-  .work.is-rail {
-    grid-template-columns: 76px minmax(0, 1fr) 380px;
-  }
-  .work.is-assist-off {
-    grid-template-columns: 244px minmax(0, 1fr) 56px;
-  }
-  .work.is-rail.is-assist-off {
-    grid-template-columns: 76px minmax(0, 1fr) 56px;
+    --rail-w: 244px;
+    --aside-w: 380px;
+    --gap: 14px;
   }
 }
 
-/* 主列不铺白：内容自己是一张张卡，画布从缝里透出来 */
+/* 更窄的窗口把缝再收一点（侧栏和助手收不收由 App.vue 按宽度判断，
+   这里只写死列宽会跟「图标轨道」的状态打架）。 */
+@media (max-width: 900px) {
+  .work {
+    --gap: 12px;
+  }
+}
+
+/* 主列不铺白：内容自己是一张张卡，画布从缝里透出来；在舞台里占左半边 */
 .main {
   min-width: 0;
   display: flex;
@@ -747,33 +830,58 @@ select.field {
 /* ------------------------------------------------- 切页动效
    HIG 的「空间一致性」：新页从导航方向一侧滑入（去后面的页面从右侧来，
    回前面的页面从左侧来），旧页轻微反向淡出。只动 opacity / transform，
-   全程合成层完成，不进布局；缓动与侧栏收展、选中胶囊共用 --ease-move。 */
-.page-enter-active {
+   全程合成层完成，不进布局；缓动与侧栏收展、选中胶囊共用 --ease-move。
+
+   这里用 animation + forwards 而不是 transition：
+   transition 收尾依赖 transitionend 事件，页面在后台、窗口被遮挡或掉帧时
+   事件可能永远不来，入场类名就会一直挂在元素上，页面永远停在 opacity:0
+   —— 表现就是内容区一片纯白、但 DOM 里明明有内容。animation 的填充模式保证
+   不管类名有没有被清掉，动画结束都落在可见状态。 */
+/* 入场只动 transform，不动 opacity：
+   只要起始帧是 opacity:0，一旦动画帧不推进（窗口被遮挡、合成器卡住、后台标签页），
+   新页面就会永远停在 0 → 整块内容区纯白、DOM 里却什么都有。
+   滑入本身就够表达方向，用不着拿「可能全白」换一个淡入。 */
+.main > .page-enter-active {
   z-index: 1;
-  /* 透明度快速跟上（220ms），位移单独用 420ms 滑到位：滑行还在继续，页面已经实了，
-     不会长时间半透明透出旧页形成重影 */
-  transition: opacity 220ms var(--ease-emphasis),
-    transform var(--dur-move) var(--ease-move);
-  will-change: opacity, transform;
+  animation: page-in 420ms var(--ease-move) forwards;
+  will-change: transform;
 }
 
-.page-enter-from {
-  opacity: 0;
-  transform: translate3d(var(--page-shift, 0px), 0, 0);
-}
-
-.page-leave-active {
+.main > .page-leave-active {
   position: absolute;
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  transition: opacity 180ms var(--ease-emphasis), transform 180ms var(--ease-emphasis);
+  /* 离场可以淡出：基础值设为不可见，卡住时最坏也只是没有淡出，不会盖住新页面 */
+  opacity: 0;
+  animation: page-out 180ms var(--ease-emphasis) forwards;
   will-change: opacity, transform;
 }
 
-.page-leave-to {
-  opacity: 0;
-  transform: translate3d(calc(var(--page-shift, 0px) * -0.5), 0, 0);
+@keyframes page-in {
+  from {
+    transform: translate3d(var(--page-shift, 0px), 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes page-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(calc(var(--page-shift, 0px) * -0.5), 0, 0);
+  }
+}
+
+/* 残留类名的兜底：真卡住时也不允许内容不可见 */
+.main > .page-enter-from:not(.page-enter-active),
+.main > .page-enter-active {
+  opacity: 1;
 }
 
 @media (max-width: 1500px) {
@@ -823,3 +931,178 @@ select.field {
   }
 }
 
+/* ---------------------------------------------------------------- 查看分栏态
+   文件页只占主区一半（约 450px），这里把间距和列收一收，
+   让「页面1」在半宽下仍然完整可读：指标 2×2、表格收掉类型列。 */
+.main.is-split .hero {
+  padding: 14px 18px 8px;
+  gap: 10px;
+}
+
+.main.is-split .hero .page-title h1 {
+  font-size: 22px;
+}
+
+.main.is-split .hero .page-title p {
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.main.is-split .topbar-actions {
+  gap: 6px;
+}
+
+.main.is-split .more-link {
+  height: 32px;
+  font-size: 12.5px;
+}
+
+.main.is-split .btn {
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12.5px;
+}
+
+.main.is-split .content {
+  padding: 0 18px 8px;
+  gap: 8px;
+}
+
+/* 分栏态下知识库首页的列表卡也要贴底，和左右两栏白卡齐平 */
+.main.is-split .view-fit > .content {
+  padding-bottom: 0;
+}
+
+/* 远程文档页同样贴底：最下方卡片底边与左右两栏白卡齐平 */
+.main.is-split .remote-view .remote-page {
+  padding-bottom: 0;
+}
+
+/* 文档型页面（知识管理 / 检索与设置 / 系统设置）同样贴底 */
+.main.is-split .doc-view > .content {
+  padding-bottom: 0;
+}
+
+.main.is-split .stat-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.main.is-split .stat-card {
+  padding: 9px 13px 10px;
+}
+
+.main.is-split .stat-card .stat-value {
+  font-size: 20px;
+}
+
+.main.is-split .drop {
+  height: 54px;
+}
+
+.main.is-split .drop-inner {
+  gap: 10px;
+}
+
+.main.is-split .drop-ico {
+  width: 34px;
+  height: 34px;
+}
+
+.main.is-split .drop-title {
+  font-size: 13px;
+}
+
+.main.is-split .drop-sub {
+  display: none;
+}
+
+.main.is-split .toolbar {
+  padding: 8px 10px;
+  gap: 6px 8px;
+}
+
+/* 半宽时第一行（分段 + 重建入口）也放不满，让它换行，
+   否则「全部状态」这类控件会被右边缘裁掉半个字 */
+.main.is-split .toolbar-top {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.main.is-split .tab {
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.main.is-split .search-box {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 10px;
+}
+
+.main.is-split .toolbar .field {
+  /* 92px 装不下「全部类型 / 全部状态」四个字加下拉箭头，会被裁掉半个字 */
+  width: 104px;
+}
+
+.main.is-split .table {
+  padding: 4px 12px;
+}
+
+.main.is-split .thead,
+.main.is-split .trow {
+  /* 五个可见单元格（勾选 / 文件名 / 详情 / 状态 / 操作）就必须给五条轨道：
+     只收掉「类型」却仍写四列时，操作列会被挤到第二行第一格（16px），
+     三个图标竖着堆在行首、表头「操作」压在行上，整张表看着像塌了 */
+  grid-template-columns: 14px minmax(0, 1fr) 44px 58px 84px;
+  gap: 6px;
+}
+
+.main.is-split .c-type {
+  display: none;
+}
+
+/* 窄窗口 + 分栏：只剩约 300px，再把「详情」收掉，四列（勾选 / 文件名 / 状态 / 操作），
+   表格靠 @media 管宽度而不是靠内容撑，避免表头与数据行轨道数不一致 */
+@media (max-width: 640px) {
+  .main.is-split .thead,
+  .main.is-split .trow {
+    grid-template-columns: 14px minmax(0, 1fr) 58px 84px;
+  }
+
+  .main.is-split .c-meta {
+    display: none;
+  }
+}
+
+.main.is-split .icon-btn.sm {
+  opacity: 0.85;
+}
+
+.main.is-split .list-foot {
+  padding: 0 12px;
+  column-gap: 10px;
+}
+
+.main.is-split .foot-right {
+  display: none;
+}
+
+/* 远程文档：打开查看分栏后页头收紧，分页控件换行而不挤 */
+.main.is-split .remote-view .page-head {
+  flex-wrap: wrap;
+  padding: 14px 18px 8px;
+  gap: 8px;
+}
+
+.main.is-split .remote-view .page-title h1 {
+  font-size: 22px;
+}
+
+.main.is-split .remote-view .page-title p {
+  display: none;
+}
+
+.main.is-split .remote-view .topbar-actions {
+  margin-left: 0;
+}

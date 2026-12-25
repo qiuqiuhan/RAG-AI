@@ -45,7 +45,7 @@ const largest = computed(() => (stats.value.knowledge?.largest || []).slice(0, 6
 </script>
 
 <template>
-  <div class="view">
+  <div class="view doc-view">
     <header class="page-head">
       <div class="page-title">
         <span class="eyebrow">知识库 · {{ activeKbName || '未选择' }}</span>
@@ -118,7 +118,14 @@ const largest = computed(() => (stats.value.knowledge?.largest || []).slice(0, 6
           <div class="usage-cell"><span>问答次数</span><b>{{ usage.questions ?? 0 }}</b></div>
           <div class="usage-cell"><span>Tokens</span><b>{{ usage.tokens ?? 0 }}</b></div>
           <div class="usage-cell"><span>成本</span><b>$ {{ (usage.cost ?? 0).toFixed(4) }}</b></div>
-          <div class="usage-cell"><span>检索成功率</span><b>{{ Math.round((usage.retrieval_success_rate ?? 0) * 100) }}%</b></div>
+          <div class="usage-cell">
+            <span>检索成功率</span>
+            <b>{{ Math.round((usage.retrieval_success_rate ?? 0) * 100) }}%</b>
+            <em v-if="usage.queries">
+              {{ usage.retrieval_hits || 0 }} / {{ usage.queries }} 次检索有引用<template v-if="usage.cache_hits">，另 {{ usage.cache_hits }} 次走缓存</template>
+            </em>
+            <em v-else>最近 7 天没有检索记录</em>
+          </div>
         </div>
       </section>
 
@@ -140,6 +147,16 @@ const largest = computed(() => (stats.value.knowledge?.largest || []).slice(0, 6
   flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+
+/* 底部贴齐左右两栏白卡：内容不满一屏时整列撑满，滚到底时最后一张卡直接贴主区底边 */
+.view > .content {
+  flex: 1 0 auto;
+  padding-bottom: 0;
+}
+
+.content > :last-child {
+  flex: 1 0 auto;
 }
 
 .cols {
@@ -253,6 +270,15 @@ const largest = computed(() => (stats.value.knowledge?.largest || []).slice(0, 6
   font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 检索成功率下面那行明细：只给一个百分数看不出分母是什么，容易误判 */
+.usage-cell em {
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--label-3);
   font-variant-numeric: tabular-nums;
 }
 </style>

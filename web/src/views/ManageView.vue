@@ -12,6 +12,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import GraphSourcePanel from '../components/GraphSourcePanel.vue'
 import RichText from '../components/RichText.vue'
+import WorkflowStudio from '../components/WorkflowStudio.vue'
 import { api, humanSize } from '../api'
 import { TYPE_META, activeKbName, loadGraph, loadWorkspace, metrics, notify, state } from '../store'
 
@@ -23,6 +24,7 @@ const TABS = [
   { key: 'versions', label: '版本' },
   { key: 'summaries', label: '摘要' },
   { key: 'graph', label: '图谱' },
+  { key: 'workflows', label: '工作流' },
   { key: 'access', label: '权限' },
 ]
 const tab = ref(TABS.some((t) => t.key === route.query.tab) ? route.query.tab : 'overview')
@@ -542,24 +544,11 @@ watch(
 </script>
 
 <template>
-  <div class="view">
-    <header class="page-head">
-      <div class="page-title">
-        <span class="eyebrow">知识资产 · {{ activeKbName || '未选择知识库' }}</span>
-        <h1>知识管理</h1>
-        <p>当前知识库的概览、版本快照、摘要、图谱与访问权限</p>
-      </div>
-      <div class="topbar-actions">
-        <button class="btn ghost" type="button" :disabled="refreshing" @click="refresh">
-          <Icon name="refresh" :size="14" :class="{ 'mp-spin': refreshing }" />
-          <span>{{ refreshing ? '刷新中…' : '刷新' }}</span>
-        </button>
-      </div>
-    </header>
-
+  <div class="view doc-view">
     <div class="content">
-      <!-- 等宽分段控件：白色滑块用 transform 滑到选中段（HIG Segmented control / Tab view） -->
-      <div class="tabbar" role="tablist" aria-label="知识管理视图">
+      <!-- 分段控件和刷新同一行：菜单居中，刷新靠右，头部不再空一层 -->
+      <div class="mp-toolbar">
+        <div class="tabbar" role="tablist" aria-label="知识管理视图">
         <span
           class="tabbar-ink"
           :style="{ transform: `translate3d(${tabIndex * 100}%, 0, 0)` }"
@@ -581,6 +570,17 @@ watch(
           @keydown="onTabKeydown($event, i)"
         >
           {{ t.label }}
+        </button>
+        </div>
+
+        <button
+          class="btn ghost mp-refresh"
+          type="button"
+          :disabled="refreshing"
+          @click="refresh"
+        >
+          <Icon name="refresh" :size="14" :class="{ 'mp-spin': refreshing }" />
+          <span>{{ refreshing ? '刷新中…' : '刷新' }}</span>
         </button>
       </div>
 
@@ -641,14 +641,14 @@ watch(
                 <div class="mp-dl-row">
                   <span class="mp-dl-k">模态</span>
                   <div class="mp-dl-v">
-                    <span v-for="m in modalityRows" :key="m.key" class="mp-chip">{{ m.label }} <b>{{ m.count }}</b></span>
+                    <span v-for="m in modalityRows" :key="m.key" class="mp-chip">{{ m.label }} <b>{{ m.count }}</b> 篇</span>
                     <span v-if="!modalityRows.length" class="mp-muted">—</span>
                   </div>
                 </div>
                 <div class="mp-dl-row">
                   <span class="mp-dl-k">标签</span>
                   <div class="mp-dl-v">
-                    <span v-for="t in tagRows" :key="t.name" class="mp-chip">{{ t.name }} <b>{{ t.count }}</b></span>
+                    <span v-for="t in tagRows" :key="t.name" class="mp-chip">{{ t.name }} <b>{{ t.count }}</b> 篇</span>
                     <span v-if="!tagRows.length" class="mp-muted">未打标签 · {{ know.untagged ?? 0 }} 篇</span>
                   </div>
                 </div>
@@ -1066,7 +1066,7 @@ watch(
           </template>
 
           <!-- ============================== 权限 ============================== -->
-          <template v-else>
+          <template v-else-if="tab === 'access'">
             <section class="panel mp-panel">
               <header class="mp-head">
                 <div class="mp-head-text">
@@ -1131,6 +1131,11 @@ watch(
               </template>
             </section>
           </template>
+
+          <!-- ============================== 工作流 ============================== -->
+          <template v-else>
+            <WorkflowStudio @confirm="(payload) => (dialog = payload)" />
+          </template>
         </section>
       </Transition>
     </div>
@@ -1176,13 +1181,94 @@ watch(
   min-height: 0;
 }
 
+/* 页头只留刷新按钮：标题与说明已去掉，这里把上下留白收紧并靠右 */
+.view > .content {
+  padding-top: 10px;
+}
+
+/* 分段控件 + 刷新同一行：菜单居中撑开，刷新贴右，两者永不相压 */
+.mp-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+}
+
+.mp-toolbar > .tabbar {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 680px;
+  margin-inline: auto;
+}
+
+.mp-refresh {
+  flex: none;
+  height: 34px;
+  padding: 0 15px 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  color: var(--label-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease,
+    transform 0.12s ease;
+}
+
+.mp-refresh:hover:not(:disabled) {
+  color: #0071e3;
+  border-color: rgba(0, 113, 227, 0.38);
+  background: #f6faff;
+}
+
+.mp-refresh:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.mp-refresh:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* 窄屏：菜单占主列，刷新只留图标，别把分段控件挤扁 */
+@media (max-width: 760px) {
+  .mp-toolbar {
+    gap: 8px;
+  }
+
+  .mp-refresh {
+    padding: 0 9px;
+  }
+
+  .mp-refresh span {
+    display: none;
+  }
+
+  /* 六段挤在 300 多像素里会逐字换行，窄屏缩字号并禁止换行 */
+  .tabbar-seg {
+    font-size: 11.5px;
+    white-space: nowrap;
+    padding: 0 2px;
+  }
+}
+
+/* 底部贴齐左右两栏白卡：内容不满一屏时整列撑满，滚到底时最后一张卡直接贴主区底边 */
+.view > .content {
+  flex: 1 0 auto;
+  padding-bottom: 0;
+}
+
 /* ---------------------------------------------------------------- 分段控件 */
 .tabbar {
   position: relative;
   align-self: center;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  width: min(100%, 460px);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  width: min(100%, 680px);
   padding: 3px;
   border-radius: 999px;
   background: rgba(118, 118, 128, 0.14);
@@ -1195,7 +1281,7 @@ watch(
   top: 3px;
   bottom: 3px;
   left: 3px;
-  width: calc((100% - 6px) / 5);
+  width: calc((100% - 6px) / 6);
   border-radius: 999px;
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
@@ -1236,10 +1322,16 @@ watch(
 .tabpanel {
   display: flex;
   flex-direction: column;
+  flex: 1 0 auto;
   gap: 16px;
   outline: none;
   /* 主栏宽度会随侧栏 / 助手收展变化，用容器查询而不是视口断点 */
   container-type: inline-size;
+}
+
+/* 各页签最后一张卡（或最后一行分栏布局）吃满剩余高度，底边和左右两栏白卡齐平 */
+.tabpanel > :last-child {
+  flex: 1 0 auto;
 }
 
 .tabpanel-enter-active {
@@ -1385,7 +1477,9 @@ watch(
 
 .mp-bar-row {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) 28px;
+  /* 标签列要放得下 "markdown" / "confluence" 这类英文类型名：
+     52px 时会被截成 "markdo…"，反而比留白更难看 */
+  grid-template-columns: 76px minmax(0, 1fr) 28px;
   align-items: center;
   gap: 12px;
   font-size: 12.5px;
@@ -1871,6 +1965,11 @@ watch(
 .tone-image {
   background: rgba(175, 82, 222, 0.12) !important;
   color: #8944b4 !important;
+}
+
+.tone-ppt {
+  background: rgba(255, 149, 0, 0.13) !important;
+  color: #b25f00 !important;
 }
 
 .vp-doc-text {

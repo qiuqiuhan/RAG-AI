@@ -87,7 +87,11 @@ const searchError = ref('')
 const showTrace = ref(false)
 const expandedHits = ref({})
 
-const form = reactive({ top_k: 4, min_score: 0.15, mode: 'auto', chunk_strategy: 'paragraph' })
+const form = reactive({
+  top_k: 4, min_score: 0.15, mode: 'auto', chunk_strategy: 'paragraph',
+  /* 三段长度：空串表示「按文档类型自动分档」 */
+  chunk_size: '', chunk_overlap: '', chunk_max_size: '',
+})
 
 /* ---------------------------------------------------------------- 计算属性 */
 const ops = computed(() => state.ops || {})
@@ -115,6 +119,20 @@ function syncForm(data) {
   form.min_score = r.min_score ?? 0.15
   form.mode = r.mode || 'auto'
   form.chunk_strategy = (data && data.chunk_strategy) || 'paragraph'
+  const sizes = (data && data.chunk_sizes) || {}
+  // null → 空串：界面用「自动」占位，而不是显示 0
+  form.chunk_size = sizes.size ?? ''
+  form.chunk_overlap = sizes.overlap ?? ''
+  form.chunk_max_size = sizes.max_size ?? ''
+}
+
+/** 空串 / 非法值统一按「自动」处理，交给后端按类型分档 */
+function numOrNull(value, low, high) {
+  const raw = String(value ?? '').trim()
+  if (raw === '') return ''
+  const n = Math.round(Number(raw))
+  if (!Number.isFinite(n)) return ''
+  return Math.max(low, Math.min(high, n))
 }
 
 function snapshot() {
@@ -123,6 +141,9 @@ function snapshot() {
     min_score: Math.round(Math.max(0, Math.min(0.95, Number(form.min_score) || 0)) * 100) / 100,
     mode: form.mode,
     chunk_strategy: form.chunk_strategy,
+    chunk_size: numOrNull(form.chunk_size, 80, 4000),
+    chunk_overlap: numOrNull(form.chunk_overlap, 0, 1000),
+    chunk_max_size: numOrNull(form.chunk_max_size, 0, 8000),
   }
 }
 
@@ -131,7 +152,10 @@ function sameSnapshot(a, b) {
     a.top_k === b.top_k &&
     Math.abs(a.min_score - b.min_score) < 1e-6 &&
     a.mode === b.mode &&
-    a.chunk_strategy === b.chunk_strategy
+    a.chunk_strategy === b.chunk_strategy &&
+    String(a.chunk_size) === String(b.chunk_size) &&
+    String(a.chunk_overlap) === String(b.chunk_overlap) &&
+    String(a.chunk_max_size) === String(b.chunk_max_size)
   )
 }
 
@@ -241,9 +265,12 @@ function resetRetrieval() {
 const STRATEGY_DESC = {
   paragraph: '相邻段落拼到接近目标长度，优先在句子边界断开，不跨页、不跨章节。适合大多数文档。',
   heading: '按标题层级切分，每块带上章节路径，如「2 产品规格 > 2.1 SC-55」。适合手册、规范、SOP。',
+  clause: '按「第X条 / 3.2.1 /（一）」条款编号切，一条一块不合并。适合合同、法规、制度。',
   sentence: '严格按句聚合，绝不切断一句话。适合问答、条款、法规。',
+  semantic: '按句向量相似度断点切，话题变了就断开。适合长文、会议记录，需加载嵌入模型。',
   fixed: '固定字符窗口滑动，行为最可预测。适合表格密集、排版混乱的文档。',
   table: '表格整块保留，超长时按行切分并重复表头。适合参数表、报价单。',
+  code: '按函数 / 类切分，保留符号名、文件路径与行号。适合源码文件。',
 }
 
 /**
@@ -352,8 +379,9 @@ function prettyVision(value) {
 
 const FIELD_ROWS = [
   { key: 'embedding', label: '向量模型', hint: '换模型等于换整个索引空间，只能全量重建', format: (v) => v || '未设置' },
-  { key: 'chunk_size', label: '切片长度', hint: '单个片段的目标字数', format: (v) => (v ? `${v} 字` : '未设置') },
+  { key: 'chunk_size', label: '切片长度', hint: '单个片段的目标字数（实际按文档类型分档）', format: (v) => (v ? `${v} 字` : '未设置') },
   { key: 'chunk_overlap', label: '切片重叠', hint: '相邻片段之间保留的重叠字数', format: (v) => (v ? `${v} 字` : '未设置') },
+  { key: 'chunk_max_size', label: '片段上限', hint: '单块硬上限，超过必须再切', format: (v) => (v ? `${v} 字` : '未设置') },
   { key: 'strategy', label: '切分策略', hint: '入库时把长文切成分片的规则', format: (v) => strategies.value[v] || v || '未设置' },
   { key: 'pdf_table', label: 'PDF 表格', hint: '表格转为结构化文本后再切片', format: onOff },
   { key: 'pdf_figure_ocr', label: '图片 OCR', hint: '插图里的文字也提取进索引', format: onOff },
@@ -689,7 +717,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="view">
+  <div class="view doc-view">
     <header class="page-head">
       <div class="page-title">
         <span class="eyebrow">知识库 · {{ activeKbName || '未选择' }}</span>
@@ -939,6 +967,55 @@ onBeforeUnmount(() => {
                   <span v-if="s.desc" class="sv-radio-desc">{{ s.desc }}</span>
                 </span>
               </button>
+            </div>
+
+            <!-- 三段长度：目标 / 重叠 / 硬上限。留空 = 按文档类型自动分档 -->
+            <div class="sv-sizes" role="group" aria-label="切片长度设置">
+              <div class="sv-sizes-head">
+                <span class="sv-sizes-title">切片长度</span>
+                <span class="sv-sizes-hint">留空即按文档类型自动分档（PDF 420 · 表格 600 · 代码 500）</span>
+              </div>
+              <div class="sv-sizes-grid">
+                <label class="sv-size-field">
+                  <span class="sv-size-label">目标长度</span>
+                  <span class="sv-size-input">
+                    <input
+                      v-model="form.chunk_size"
+                      type="number" min="80" max="4000" step="10"
+                      inputmode="numeric" placeholder="自动"
+                      @change="commit('strategy')"
+                    />
+                    <i>字</i>
+                  </span>
+                  <span class="sv-size-desc">一块尽量不超过多少字</span>
+                </label>
+                <label class="sv-size-field">
+                  <span class="sv-size-label">重叠长度</span>
+                  <span class="sv-size-input">
+                    <input
+                      v-model="form.chunk_overlap"
+                      type="number" min="0" max="1000" step="10"
+                      inputmode="numeric" placeholder="自动"
+                      @change="commit('strategy')"
+                    />
+                    <i>字</i>
+                  </span>
+                  <span class="sv-size-desc">相邻片段保留的上下文</span>
+                </label>
+                <label class="sv-size-field">
+                  <span class="sv-size-label">片段上限</span>
+                  <span class="sv-size-input">
+                    <input
+                      v-model="form.chunk_max_size"
+                      type="number" min="0" max="8000" step="50"
+                      inputmode="numeric" placeholder="自动"
+                      @change="commit('strategy')"
+                    />
+                    <i>字</i>
+                  </span>
+                  <span class="sv-size-desc">硬上限，超过必须再切</span>
+                </label>
+              </div>
             </div>
 
             <div v-if="saveScope === 'strategy' && saveState === 'error'" class="sv-banner bad sv-banner-gap" role="alert">
@@ -1321,6 +1398,12 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
+/* 底部贴齐左右两栏白卡：内容不满一屏时整列撑满，滚到底时最后一张卡直接贴主区底边 */
+.view > .content {
+  flex: 1 0 auto;
+  padding-bottom: 0;
+}
+
 /* 主栏宽度随侧栏 / 助手收展变化，用容器查询而不是视口断点 */
 .sv-content {
   gap: 26px;
@@ -1388,8 +1471,14 @@ onBeforeUnmount(() => {
 .sv-tabpanel {
   display: flex;
   flex-direction: column;
+  flex: 1 0 auto;
   gap: 24px;
   outline: none;
+}
+
+/* 当前分区最后一张卡吃满剩余高度，底边和左右两栏白卡齐平 */
+.sv-tabpanel > :last-child {
+  flex: 1 0 auto;
 }
 
 /* 切页：旧内容 120ms 淡出，新内容 300ms 上浮淡入（只动 opacity / transform） */
@@ -1944,6 +2033,101 @@ onBeforeUnmount(() => {
   font-size: 13px;
   line-height: 1.6;
   color: var(--label-2);
+}
+
+/* ---------------------------------------------------------------- 三段长度 */
+.sv-sizes {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.sv-sizes-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.sv-sizes-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-1);
+}
+
+.sv-sizes-hint {
+  font-size: 12px;
+  color: var(--label-3);
+}
+
+.sv-sizes-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sv-size-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sv-size-label {
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+.sv-size-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--fill-1);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.sv-size-input:focus-within {
+  border-color: var(--accent);
+  background: var(--bg-1);
+}
+
+.sv-size-input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-1);
+}
+
+.sv-size-input input::placeholder {
+  color: var(--label-3);
+}
+
+.sv-size-input i {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--label-3);
+}
+
+.sv-size-desc {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--label-3);
+}
+
+@media (max-width: 720px) {
+  .sv-sizes-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ---------------------------------------------------------------- 提示条 / 错误条 */

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import base64
 
 from src import kb
 from src.document_loader import load_blocks
@@ -206,6 +207,163 @@ def _context_blocks(blocks: list[dict], chunk_text: str, page_hint: int) -> list
         item["matched"] = index == hit
         window.append(item)
     return window
+
+
+def _registry_item_by_id(doc_id: str, kb_id: str | None = None) -> dict | None:
+    for item in _registry_items(kb_id):
+        if str(item.get("id") or "") == str(doc_id or ""):
+            return item
+    return None
+
+
+# 整篇预览最多返回的字符数，避免超大文档把前端和响应撑爆
+_MAX_FULL_CHARS = 400_000
+_MAX_IMAGE_BYTES = 8 * 1024 * 1024
+_IMAGE_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+}
+
+
+def build_content_payload(
+    doc: dict,
+    name: str,
+    raw: bytes,
+    kb_id: str | None = None,
+) -> dict:
+    """把原始字节解析成前端查看器需要的整篇内容（本地与远程共用）。
+
+    doc 至少包含 id / type / size_bytes 等展示字段；远程文档把 id 设为
+    `remote:<host>:<path>` 即可复用同一套渲染逻辑。
+    kb_id 给了才把 OCR 用到的原图落盘（查看图片类文档时会顺带存下来，
+    下次直接能取，不用再跑一遍 OCR 才有图）。
+    """
+    suffix = Path(name).suffix.lower()
+    payload: dict = {
+        "document": {
+            "id": doc.get("id"),
+            "name": doc.get("name") or name,
+            "type": doc.get("type") or "text",
+            "size": doc.get("size"),
+            "size_bytes": doc.get("size_bytes") or len(raw),
+            "chunks": doc.get("chunks") or 0,
+            "pages": doc.get("pages") or 0,
+            "indexed_at": doc.get("indexed_at") or "",
+            "parsed": doc.get("parsed") or {},
+        },
+        "kind": "text",
+        "blocks": [],
+        "text": "",
+        "truncated": False,
+        "image": None,
+    }
+    if doc.get("remote"):
+        payload["document"]["remote"] = doc["remote"]
+
+    image_only = False
+    if suffix in _IMAGE_MIME:
+        if len(raw) > _MAX_IMAGE_BYTES:
+            raise PreviewError("图片超过 8MB，暂不支持在线预览。")
+        payload["kind"] = "image"
+        payload["image"] = f"data:{_IMAGE_MIME[suffix]};base64,{base64.b64encode(raw).decode('ascii')}"
+        # 图片不再「只有图」：下面继续走解析，把 OCR 文本与置信度一起给出来 ——
+        # 原图和识别结果并排看，才知道机器读得对不对
+        image_only = True
+
+    if suffix == ".pdf":
+        payload["kind"] = "pdf"
+    elif suffix == ".docx":
+        payload["kind"] = "word"
+    elif suffix in {".csv", ".xlsx", ".xlsm", ".xls"}:
+        payload["kind"] = "sheet"
+    elif not image_only:
+        payload["kind"] = "text"
+
+    try:
+        raw_blocks = load_blocks(name, raw, kb_id=kb_id)
+    except Exception as exc:
+        if image_only:
+            # 图已经能看了，OCR 失败不该让整篇打不开
+            return payload
+        raise PreviewError(f"解析文档失败：{exc}") from exc
+
+    blocks: list[dict] = []
+    parts: list[str] = []
+    used = 0
+    truncated = False
+    for block in raw_blocks:
+        text = str(block.get("text") or "").strip()
+        if not text:
+            continue
+        if used + len(text) > _MAX_FULL_CHARS:
+            remain = max(_MAX_FULL_CHARS - used, 0)
+            if remain > 0:
+                text = text[:remain]
+            else:
+                truncated = True
+                break
+            truncated = True
+        block_payload = {
+            "text": text,
+            "page": int(block.get("page") or 0),
+            "heading_level": int(block.get("heading_level") or 0),
+            "modality": str(block.get("modality") or "text"),
+            "section_path": str(block.get("section_path") or ""),
+        }
+        # OCR 置信度带到预览里：阅读时能看出哪段是识别出来的、可信度多少
+        score = block.get("ocr_score")
+        if isinstance(score, (int, float)):
+            block_payload["ocr_score"] = round(float(score), 3)
+        # 定位与不确定性：表格在第几页第几张、Excel 哪个表第几行、
+        # 这段字来自哪张原图、以及「机器也不确定」的标记
+        for key in (
+            "table_index", "table_rows", "table_cols", "page_rect",
+            "sheet", "header_row", "row_start", "row_end",
+            "list_level", "image_id", "confidence_reason",
+        ):
+            value = block.get(key)
+            if value is None or value == "" or value == [] or value == {}:
+                continue
+            block_payload[key] = value
+        if block.get("low_confidence"):
+            block_payload["low_confidence"] = True
+        blocks.append(block_payload)
+        parts.append(text)
+        used += len(text)
+        if truncated:
+            break
+
+    payload["blocks"] = blocks
+    payload["text"] = "\n\n".join(parts)
+    payload["truncated"] = truncated
+    return payload
+
+
+def document_content(doc_id: str, kb_id: str | None = None) -> dict:
+    """按文档 id 取整篇原文，供前端「查看文档」分栏阅读与复制。
+
+    文本 / Markdown / Word / Excel / PDF 都走 document_loader 解析成块，
+    每块保留页码与标题层级，前端按块渲染即可整段选中复制；图片直接给 data URL。
+    """
+    resolved_kb = kb_id or kb.active_kb_id()
+    doc = _registry_item_by_id(doc_id, resolved_kb)
+    if doc is None:
+        raise PreviewError(f"找不到文档「{doc_id}」，可能已被删除。")
+
+    path = Path(doc.get("path") or "")
+    if not path.exists():
+        raise PreviewError("原始文件已丢失（上传目录里没有这份文件）。")
+
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise PreviewError(f"读取原始文件失败：{exc}") from exc
+    return build_content_payload(doc, doc.get("name") or path.name, raw, kb_id=resolved_kb)
 
 
 def window_text(blocks: list[dict], limit: int = _MAX_TEXT_CHARS) -> str:

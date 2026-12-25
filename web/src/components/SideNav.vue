@@ -8,9 +8,11 @@ import {
   loadOps,
   loadWorkspace,
   metrics,
+  noteManualRailToggle,
   notify,
   state,
   switchKb,
+  toggleStage,
   typeCounts,
 } from '../store'
 import { api } from '../api'
@@ -27,11 +29,13 @@ const kbTop = ref(118)
 
 const PAGES = [
   { label: '全部文档', hint: '文档列表与上传', path: '/', name: 'library' },
+  { label: '远程文档', hint: '通过 SSH 只读查看其他电脑共享的文档', path: '/remote', name: 'remote' },
   { label: '数据统计', hint: '文档数、切片、用量与费用', path: '/stats', name: 'stats' },
   { label: '知识管理', hint: '概览 / 版本 / 摘要 / 图谱 / 权限', path: '/manage', name: 'manage' },
+  { label: '数据浏览', hint: '按源查看内容，随时同步进知识库', path: '/browse', name: 'browse' },
   { label: '星云图谱', hint: '实体与关系的交互画布', path: '/graph', name: 'graph' },
   { label: '检索与索引设置', hint: '索引配置、重建与试跑', path: '/settings', name: 'settings' },
-  { label: '系统设置', hint: 'AI 模型与服务配置', path: '/system', name: 'system' },
+  { label: '系统设置', hint: '模型 / 数据源接入 / 个人资料 / 日志', path: '/system', name: 'system' },
 ]
 
 const palettePages = computed(() => {
@@ -70,6 +74,7 @@ function gotoDoc(doc) {
 }
 
 function toggleRail() {
+  noteManualRailToggle()
   state.rail = !state.rail
   if (state.rail) kbOpen.value = false
   try {
@@ -280,6 +285,7 @@ watch(
 
 function pickStatus(value) {
   state.statusFilter = state.statusFilter === value ? 'all' : value
+  toggleStage(false)
   if (route.name !== 'library') go(router, '/')
 }
 
@@ -298,14 +304,29 @@ const coverage = computed(() => {
   return Math.round((metrics.value.indexed / metrics.value.total) * 100)
 })
 
+/**
+ * 健康度的颜色语义：够用（绿）、要补（橙）、明显缺口（红）。
+ * 只影响颜色，不改数值，避免同一份数据出现两套判断。
+ */
+const healthTone = computed(() => {
+  // 库里还没有文档时不该标红，那只是空，不是病
+  if (!metrics.value.total) return 'is-empty'
+  if (coverage.value >= 90) return 'is-good'
+  if (coverage.value >= 60) return 'is-warn'
+  return 'is-low'
+})
+
 function pickAll() {
   state.filter = 'all'
+  // 点菜单就把内容区放回来（启动时它让给了 AI 助手首页）
+  toggleStage(false)
   if (!onLibrary.value) go(router, '/')
 }
 
 async function pickKb(id) {
   kbOpen.value = false
   cancelKbEdit()
+  toggleStage(false)
   await switchKb(id)
 }
 
@@ -379,6 +400,10 @@ function prefetchOps() {
         <span>全部文档</span>
         <span class="count">{{ typeCounts.all }}</span>
       </button>
+      <button class="nav-item" title="远程文档" :class="{ 'is-active': route.name === 'remote' }" @click="transitionTo(() => router.push('/remote'))">
+        <span class="ico"><Icon name="remote" :size="16" /></span>
+        <span>远程文档</span>
+      </button>
       <button class="nav-item" title="数据统计" :class="{ 'is-active': route.name === 'stats' }" @click="transitionTo(() => router.push('/stats'))">
         <span class="ico"><Icon name="chart" :size="16" /></span>
         <span>数据统计</span>
@@ -386,8 +411,17 @@ function prefetchOps() {
 
       <div class="group-title">知识资产</div>
       <button class="nav-item" title="知识管理" :class="{ 'is-active': route.name === 'manage' }" @click="transitionTo(() => router.push('/manage'))">
-        <span class="ico"><Icon name="inbox" :size="16" /></span>
+        <span class="ico"><Icon name="layers" :size="16" /></span>
         <span>知识管理</span>
+      </button>
+      <button
+        class="nav-item"
+        title="数据浏览"
+        :class="{ 'is-active': route.name === 'browse' }"
+        @click="transitionTo(() => router.push('/browse'))"
+      >
+        <span class="ico"><Icon name="inbox" :size="16" /></span>
+        <span>数据浏览</span>
       </button>
       <button
         class="nav-item"
@@ -427,9 +461,23 @@ function prefetchOps() {
     </div>
 
     <!-- 索引健康度：贴在侧栏底部固定，不进滚动区，免得被裁一半 -->
-    <div class="health">
-      <span>索引健康度</span>
-      <b>{{ coverage }}%</b>
+    <!-- 一行标题 + 一条细进度：百分比跟着状态变色，下面用细条给出「还差多少」的直观量感 -->
+    <div
+      class="health"
+      :class="healthTone"
+      :title="`已索引 ${metrics.indexed} / 共 ${metrics.total} 份文档`"
+    >
+      <div class="health-top">
+        <span class="health-label">索引健康度</span>
+        <b class="health-num">{{ coverage }}<em>%</em></b>
+      </div>
+      <div class="health-bar" role="progressbar" :aria-valuenow="coverage" aria-valuemin="0" aria-valuemax="100">
+        <i :style="{ width: coverage + '%' }" />
+      </div>
+      <!-- 百分比只是个结论，这行小字给出它由什么算出来的 -->
+      <p class="health-note">
+        {{ metrics.total ? `${metrics.indexed} / ${metrics.total} 份已索引` : '还没有文档' }}
+      </p>
     </div>
 
     <div class="side-foot">
@@ -949,29 +997,108 @@ button.state-row:hover {
   background: #ff9500;
 }
 
-/* 健康度：一张灰色小卡，不做进度条噪音 */
+/* 健康度：一张灰色小卡，标题一行 + 细进度条，颜色只表达状态 */
 .health {
   flex: none;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  gap: 9px;
   margin: 10px 16px 0;
-  padding: 12px 14px 13px;
+  padding: 11px 14px 13px;
   border-radius: 12px;
   background: var(--apple-grey);
-  font-size: 11.5px;
-  color: var(--label-2);
-  white-space: nowrap;
   overflow: hidden;
 }
 
-.health b {
-  font-size: 17px;
+.health-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.health-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--label-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.health-num {
+  flex: none;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  line-height: 1;
+  letter-spacing: -0.01em;
   color: var(--label);
   font-variant-numeric: tabular-nums;
+}
+
+/* 百分号压低一档，数字才是主角 */
+.health-num em {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--label-3);
+  margin-left: 1px;
+}
+
+.health-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.07);
+  overflow: hidden;
+}
+
+/* 明细行：说明这个百分比是怎么来的，避免只给结论 */
+.health-note {
+  margin: -3px 0 0;
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: var(--label-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.health-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--success-green);
+  transition: width 0.45s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* 状态色：数字、进度条同步变色，文字保持中性灰，避免整块发花 */
+.health.is-good .health-num {
+  color: #248a3d;
+}
+
+.health.is-warn .health-num {
+  color: #b25e00;
+}
+
+.health.is-warn .health-bar i {
+  background: #ff9500;
+}
+
+.health.is-low .health-num {
+  color: var(--danger);
+}
+
+.health.is-low .health-bar i {
+  background: var(--danger);
+}
+
+/* 空库：保持中性，不制造告警 */
+.health.is-empty .health-num {
+  color: var(--label-2);
 }
 
 .side-foot {

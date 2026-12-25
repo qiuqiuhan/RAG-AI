@@ -1,4 +1,4 @@
-"""星云知识图谱自检：数据规整、语义配色、脚本转义、HIG 无障碍标记。
+"""星云知识图谱自检：数据规整、语义配色、脚本转义、HIG 无障碍标记、记忆星图皮肤。
 
 不依赖浏览器与真实知识库，纯 Python 即可跑；CI 与 --quick 都会执行。
 
@@ -60,8 +60,27 @@ def main() -> int:
           str(graph["nodes"][1]["degree"]))
     check("文档数保留", graph["nodes"][1]["docs"] == 2)
     check("类型计数按数量排序", list(graph["types"])[0] == "文档", str(graph["types"]))
+    # 同文档共现丝线：同一篇文档里的实体要能织出额外的淡线，且不重复显式关系。
+    doc_entities = [
+        {"name": f"实体{i}", "type": "概念", "mentions": 1, "documents": ["same-doc"]}
+        for i in range(6)
+    ]
+    doc_graph = nebula.prepare(doc_entities, [
+        {"source": "实体0", "target": "实体1", "type": "相关"},
+    ])
+    thread_pairs = {tuple(sorted(pair)) for pair in doc_graph["threads"]}
+    check("同文档实体生成共现丝线", len(doc_graph["threads"]) >= 4,
+          str(doc_graph["threads"]))
+    check("共现丝线端点不越界", all(
+        0 <= a < len(doc_graph["nodes"]) and 0 <= b < len(doc_graph["nodes"]) and a != b
+        for a, b in doc_graph["threads"]), str(doc_graph["threads"]))
+    check("共现丝线不重复显式关系", (0, 1) not in thread_pairs, str(thread_pairs))
+    check("显式关系数不被丝线污染", len(doc_graph["edges"]) == 1,
+          str(doc_graph["edges"]))
+    check("无文档实体不生成丝线",
+          nebula.prepare([{"name": "A", "type": "概念"}, {"name": "B", "type": "概念"}], [])["threads"] == [])
 
-    print("[2] 语义配色：同类型同色，未知类型有兜底")
+    print("[2] 语义配色：同类型同色，未知类型有兜底（数据层保留，画布用墨黑 + 荧光黄表现）")
     by_type = {node["type"]: node["color"] for node in graph["nodes"]}
     check("产品使用亮金", by_type.get("产品") == "#FFC400", str(by_type))
     check("文档使用蓝", by_type.get("文档") == "#2E7BFF", str(by_type))
@@ -86,38 +105,66 @@ def main() -> int:
         check(f"HIG/无障碍标记 {marker}", marker in html_text)
 
     print("[4] 交互与渲染要素")
-    for marker in ("CanvasRenderingContext2D", ".createRadialGradient", "requestAnimationFrame",
-                   "pointerdown", "wheel", "quadraticCurveTo", "fit()"):
-        # CanvasRenderingContext2D 由 getContext 间接体现，宽松匹配
-        token = marker if marker != "CanvasRenderingContext2D" else "getContext"
-        check(f"渲染/交互要素 {marker}", token in html_text)
+    for marker in ("getContext", ".createRadialGradient", "requestAnimationFrame",
+                   "pointerdown", "wheel", "ctx.lineTo(", "fit()", "drawCallout("):
+        check(f"渲染/交互要素 {marker}", marker in html_text)
 
     print("[5] 可读性：悬停标签夹紧、统计口径分离、图例文字")
-    for marker in ("var minX = half + 10", "topGuard = Math.ceil",
+    for marker in ("var safeTop = topGuard + 2", "topGuard = Math.ceil(hudRect.bottom",
                    "图中展示前 ", "min-height: 34px", "white-space: pre-line",
-                   "function drawLabels(", "ctx.fillText(spec.label",
-                   "#000000"):
+                   "function drawLabels(", "ctx.fillText(eyeText, lx",
+                   "ctx.fillText(name, lx", "hits(rect)", "boxW + 16"):
         check(f"可读性/口径标记 {marker}", marker in html_text,
               "模板中缺少：" + marker)
 
-    print("[5b] 深空星云：多团簇、冷色色板、无光晕")
-    for marker in ("rgba(84,120,200,.055)", "rgba(96,180,178,.042)",
-                   "远层星云晕", "globalCompositeOperation = \"lighter\"",
-                   "quadraticCurveTo", "clusterCenters", "#A21CFF", "#8FB6E0"):
-        check(f"深空星云标记 {marker}", marker in html_text,
+    print("[5b] 记忆星图皮肤：纸白底、墨黑发丝网、荧光黄标记")
+    for marker in ("--paper: #F3F3F1", "--acid: #EEFF00", "--ink: #121210",
+                   "var PAPER = \"#F3F3F1\"", "var ACID = \"#EEFF00\"",
+                   "STARMAP COVERAGE", "入图覆盖", "RECALL MATRIX", "关系基质",
+                   "MEMORY TOPOLOGY", "记忆拓扑", "MEMORY STARGRAPH",
+                   "function drawHot(", "function drawGlyph(", "function drawBrackets(",
+                   "hexPath(", "setLineDash([9, 6])", "e.sigLen", "e.sigT",
+                   "rgba(255,255,255,.95)", "bgctx.fillStyle = PAPER",
+                   "YAW ", "ZOOM ", "FPS"):
+        check(f"记忆星图标记 {marker}", marker in html_text,
               "模板中缺少：" + marker)
+    check("不再使用深空渐变光雾", "rgba(84,120,200,.055)" not in html_text and
+          "rgba(96,180,178,.042)" not in html_text)
+    check("不再烘焙深空星场与星尘精灵", "function dustSprite(" not in html_text and
+          "function coreSprite(" not in html_text and "function paintBackground()" in html_text)
     check("节点不再画光晕", "drawImage(halo(" not in html_text and
           "createRadialGradient(64, 64, 0, 64, 64, 64)" not in html_text)
-    check("团心不再是径向渐变辉光", "rgba(255,250,240,.72)" not in html_text)
-    check("不再使用浅色星空底", "#F7F9FC" not in html_text)
-    check("暗底仍有浅色文字", "#F6EFE6" in html_text and "#FFF3E3" in html_text)
+    check("不再使用纯黑舞台底", "background: #000" not in html_text and
+          "rgba(255,250,240,.72)" not in html_text)
     check("标签默认不铺满画布", "topIds" not in html_text)
+    print("[5b-2] 致密丝团构图：黄金角圆盘、同文档丝线、散落荧光笔触与墨点")
+    for marker in ("function discLayout(",
+                   "if (nodes.length > 24) { discLayout(); return; }",
+                   "var lobes = [", "r: .64, w: .30", "r: .46, w: .18",
+                   "z: -.24, r: .46", "var zf = 1 - 2 * t",
+                   "Math.pow(.10 + .90 * rnd(), .3333)",
+                   "var z = lobes[li].z + zf * rr", "n.z = z * R",
+                   "k * 2.399963 + li * 1.13", "k % 17 === 7",
+                   "DATA.threads", "var threads = (DATA.threads || [])",
+                   "threads.forEach(function (e)", "function spreadBeacons(",
+                   "var motes = [];", "Math.min(fitX, fitY) * .96",
+                   "e.sigW = 2.7 + ((ei * 13) % 4) * .42"):
+        check(f"致密丝团标记 {marker}", marker in html_text,
+              "模板中缺少：" + marker)
+    check("不再使用旧的长程斥力参数", "f = (250 * a) / d2" not in html_text)
+    check("轮廓不再拉扁成横椭圆", "Math.cos(ang) * rad * 1.06" not in html_text and
+          "Math.sin(ang) * rad * .73" not in html_text)
+    check("不再把纵深压成薄片（侧视不扁）",
+          "(rnd() - .5) * 76" not in html_text and
+          "(rnd() - .5) * 72" not in html_text)
+    check("节点不再是旧的大半径", "Math.min(6.2, 5.6" not in html_text and
+          "Math.min(3.4, .85 + Math.sqrt" in html_text)
 
     print("[5c] 稀疏图：几个节点时放大节点、常显名称、固定星盘构图")
     for marker in ("var sparse = nodes.length > 0 && nodes.length <= 12",
                    "if (sparse) return;",  # 不跑力导向，避免散成噪点
                    "if (!sparse) normalizeLayout();",
-                   "if (sparse) scale = Math.min(scale, 2.0);",
+                   "if (sparse) {",
                    "var always = sparse;", "已显示实体名"):
         check(f"稀疏图标记 {marker}", marker in html_text,
               "模板中缺少：" + marker)
@@ -127,17 +174,17 @@ def main() -> int:
                    "cam.pitch = Math.max(-PITCH_LIMIT",
                    "var PITCH_LIMIT = 1.15", "cam.dist / Math.max(280",
                    "order.sort(function (x, y) { return PROJ[x].z - PROJ[y].z; })",
-                   "dblclick", "拖拽旋转 360°", "自动旋转"):
+                   "dblclick", "拖拽旋转 360°", "自动旋转", "cam.fx", "cam.fy",
+                   "var autoRotate = !reduce", "function syncSpin()",
+                   "STOP / 停止旋转", "if (autoRotate && !paused && hover < 0"):
         check(f"三维旋转标记 {marker}", marker in html_text,
               "模板中缺少：" + marker)
 
-    print("[5e] 性能：背景烘焙、星尘精灵、空闲不跑 rAF")
+    print("[5e] 性能：背景烘焙、空闲不跑 rAF、拖动轻量帧")
     for marker in ("function paintBackground()", "bgctx.createRadialGradient",
-                   "function dustSprite(color)", "spriteCache[key] = c",
-                   "ctx.drawImage(dustSprite(g.color), cp.x - size / 2",
-                   "if (rafId) return;",
+                   "grain = Math.min(14000", "if (rafId) return;",
                    "document.addEventListener(\"visibilitychange\"",
-                   "clearRect(0, 0, W, H)"):
+                   "clearRect(0, 0, W, H)", "liteUntil", "ctx.globalAlpha"):
         check(f"性能标记 {marker}", marker in html_text,
               "模板中缺少：" + marker)
     check("边线不再逐条阴影", "ctx.shadowColor = active" not in html_text)

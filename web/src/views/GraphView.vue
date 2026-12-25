@@ -2,17 +2,16 @@
 /**
  * 星云知识图谱。
  *
- * 这里不做自己画的 SVG：画布就是 src/nebula.py 生成的那一张交互星云（黑底、发光节点、
- * 拖拽平移、滚轮缩放、悬停提示、类型图例），和后端保持同一份实现，
- * 所以浏览器版和桌面版看起来完全一致。Vue 只负责外面那条工具栏和「更多」弹层。
+ * 画布就是 src/nebula.py 生成的「记忆星图」（纸白底、墨黑发丝网、荧光黄标记、
+ * 等宽 HUD 读数），和后端保持同一份实现，浏览器版与桌面版看起来一致。
+ * Vue 只负责外面的顶部条（标题 / 状态 / 更多 / 构建）和「更多」弹层。
+ * 返回入口交给左侧导航（星云图谱是导航里的一级项），顶部条不再放返回按钮，
+ * 「更多」也做成和画布 FIT / SPIN 一致的轻量文字，避免黑描边框块割裂纸白界面。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import GraphSourcePanel from '../components/GraphSourcePanel.vue'
 import { activeKbName, loadGraph, metrics, state } from '../store'
-
-const router = useRouter()
 
 const graph = computed(() => state.graph || { entities: [], relations: [], stats: {} })
 const entities = computed(() => graph.value.entities || [])
@@ -21,6 +20,13 @@ const meta = computed(
   () =>
     `${entities.value.length} 实体 · ${relations.value.length} 关系 · ${metrics.value.total} 份文档`,
 )
+
+// 与画布里的「入图覆盖」同一口径：最多展示 240 个实体，其余靠搜索或缩小范围查看。
+const coverage = computed(() => {
+  const total = entities.value.length
+  if (!total) return 0
+  return Math.round((Math.min(240, total) / total) * 100)
+})
 
 const frameKey = ref(0)
 const frameSrc = computed(() => `/api/graph/nebula?r=${frameKey.value}`)
@@ -136,20 +142,20 @@ async function clearGraph() {
 <template>
   <div class="view nebula">
     <header class="nb-bar">
-      <button class="nb-back" title="返回知识库" @click="router.push('/')">
-        <Icon name="arrow-left" :size="16" />
-      </button>
-
       <div class="nb-head">
-        <b>星云知识图谱</b>
-        <span>{{ activeKbName }} · {{ meta }}</span>
+        <span class="nb-eyebrow">MEMORY STARGRAPH / {{ String(typeRows.length || 0).padStart(2, '0') }} TYPES · {{ activeKbName }}</span>
+        <div class="nb-title-row">
+          <b>记忆星图</b>
+          <span class="nb-live" aria-hidden="true"><i />ONLINE</span>
+          <span class="nb-meta">{{ meta }}</span>
+        </div>
       </div>
 
       <div class="nb-actions">
         <div class="more-wrap">
-          <button class="btn ghost" @click="moreOpen = !moreOpen">
-            <Icon name="more" :size="14" />
-            <span>更多</span>
+          <button class="nb-more" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">
+            <Icon name="more" :size="11" />
+            <span>MORE / 更多</span>
           </button>
 
           <div v-if="moreOpen" class="more-panel">
@@ -210,9 +216,9 @@ async function clearGraph() {
           </div>
         </div>
 
-        <button class="btn primary" :disabled="busy || !metrics.total" @click="build">
-          <Icon name="sparkle" :size="14" />
-          <span>{{ busy ? '正在构建…' : '构建图谱' }}</span>
+        <button class="nb-build" :disabled="busy || !metrics.total" @click="build">
+          <span class="nb-build-k"><i class="nb-pct">{{ coverage }}%</i> BUILD</span>
+          <span class="nb-build-t">{{ busy ? '正在构建…' : '构建图谱' }}</span>
         </button>
       </div>
     </header>
@@ -228,7 +234,8 @@ async function clearGraph() {
       />
 
       <div v-else class="nb-empty">
-        <div class="nb-empty-title">这张星云还是空的</div>
+        <div class="nb-empty-kicker">△ MEMORY TOPOLOGY / 暂无节点</div>
+        <div class="nb-empty-title">这张星图还是空的</div>
         <p v-if="metrics.total">
           点右上角「构建图谱」，从你上传的文档标题与章节在本地生成实体和关系。
         </p>
@@ -244,93 +251,236 @@ async function clearGraph() {
 </template>
 
 <style scoped>
+/* 记忆星图皮肤：纸白底、墨黑硬边框、荧光黄唯一强调色。
+   与 iframe 里的 src/nebula.py 画布共用同一套色板和等宽字，视觉上连成一张图。 */
 .nebula {
+  --nb-acid: #eeff00;
+  --nb-ink: #121210;
+  --nb-paper: #f3f3f1;
+  --nb-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Courier New", monospace;
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   border-radius: var(--radius-cards);
-  background: var(--card-white);
+  background: var(--nb-paper);
   box-shadow: var(--shadow-1);
   overflow: hidden;
 }
 
 .nb-bar {
+  position: relative;
+  z-index: 5;
   flex: none;
   display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 78px;
-  padding: 0 22px 0 16px;
-}
-
-.nb-back {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-buttons);
-  display: grid;
-  place-items: center;
-  color: var(--label-2);
-  transition: background-color var(--dur-base) var(--ease-emphasis);
-}
-
-.nb-back:hover {
-  background: rgba(0, 0, 0, 0.05);
+  align-items: stretch;
+  gap: 14px;
+  height: 84px;
+  padding: 0 0 0 22px;
+  background: #ffffff;
+  border-bottom: 4px solid var(--nb-acid);
 }
 
 .nb-head {
+  align-self: center;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 6px;
   min-width: 0;
 }
 
-.nb-head b {
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.nb-head span {
-  font-size: 11.5px;
-  color: var(--label-3);
+.nb-eyebrow {
+  font: 700 10.5px/1 var(--nb-mono);
+  letter-spacing: 0.13em;
+  color: #6d6d66;
+  text-transform: uppercase;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.nb-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.nb-title-row b {
+  font-family: "Arial Black", "Segoe UI Black", "Microsoft YaHei", var(--font-sans);
+  font-size: 25px;
+  line-height: 1;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  color: var(--nb-ink);
   white-space: nowrap;
+}
+
+.nb-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 800 11px/1 var(--nb-mono);
+  letter-spacing: 0.16em;
+  color: #7c7c75;
+  transform: translateY(1px);
+  white-space: nowrap;
+}
+
+.nb-live i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--nb-acid);
+  border: 1.5px solid var(--nb-ink);
+}
+
+.nb-meta {
+  padding-left: 12px;
+  border-left: 1px solid rgba(18, 18, 16, 0.16);
+  font: 600 11.5px/1 var(--nb-mono);
+  letter-spacing: 0.02em;
+  color: #8c8c85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nb-actions {
   margin-left: auto;
+  align-self: stretch;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: stretch;
 }
 
 .more-wrap {
   position: relative;
+  align-self: center;
+  margin-right: 14px;
+}
+
+/* 「更多」不做成一个描黑框的方块按钮，改成和画布里 FIT / SPIN 一致的轻量文字标尺：
+   等宽大写 + 一条细下划线，视觉上跟纸白/墨黑的星图同源，不抢主操作（荧光黄构建块）。 */
+.nb-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 0 3px;
+  border: 0;
+  border-bottom: 1.5px solid rgba(18, 18, 16, 0.38);
+  border-radius: 0;
+  background: transparent;
+  color: #5d5d57;
+  font: 800 9.5px/1 var(--nb-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 140ms var(--ease-emphasis), border-color 140ms var(--ease-emphasis);
+}
+
+.nb-more:hover {
+  color: #0b0b09;
+  border-bottom-color: var(--nb-ink);
+}
+
+.nb-more[aria-expanded='true'] {
+  height: 26px;
+  padding: 4px 8px 3px;
+  border-bottom-color: var(--nb-ink);
+  background: var(--nb-acid);
+  color: var(--nb-ink);
+}
+
+.nb-more:focus-visible,
+.nb-build:focus-visible {
+  outline: 2px solid var(--nb-ink);
+  outline-offset: 3px;
+}
+
+/* 右上角荧光黄块：参考图里最醒目的色块，同时就是主操作按钮 */
+.nb-build {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-width: 172px;
+  padding: 0 26px 0 22px;
+  border: 0;
+  border-radius: 0;
+  background: var(--nb-acid);
+  color: var(--nb-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-emphasis);
+}
+
+.nb-build:hover:not(:disabled) {
+  background: #e4f600;
+}
+
+.nb-build:disabled {
+  background: #e6e6e0;
+  color: #8f8f88;
+  cursor: default;
+}
+
+.nb-build-k {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 800 10.5px/1 var(--nb-mono);
+  letter-spacing: 0.12em;
+}
+
+.nb-pct {
+  display: inline-block;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--nb-ink);
+  font: 800 11px/1 var(--nb-mono);
+  letter-spacing: 0.01em;
+  font-style: normal;
+}
+
+.nb-build:disabled .nb-pct {
+  color: #9a9a93;
+}
+
+.nb-build-t {
+  font: 800 16px/1.1 "PingFang SC", "Microsoft YaHei", var(--font-sans);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 .more-panel {
   position: absolute;
-  top: 44px;
+  top: 50px;
   right: 0;
   width: 320px;
   max-height: 66vh;
   overflow-y: auto;
   padding: 14px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: saturate(180%) blur(20px);
-  box-shadow: var(--shadow-2);
-  z-index: 20;
-  animation: sheet-in 260ms var(--ease-emphasis) backwards;
+  border: 1.5px solid var(--nb-ink);
+  border-radius: 2px;
+  background: #fbfbf8;
+  box-shadow: 6px 6px 0 var(--nb-ink);
+  z-index: 30;
+  animation: sheet-in 220ms var(--ease-emphasis) backwards;
 }
 
 @keyframes sheet-in {
   from {
     opacity: 0;
-    transform: translateY(-6px) scale(0.98);
+    transform: translateY(-6px);
   }
+}
+
+.more-panel :deep(.btn) {
+  border-radius: 2px;
 }
 
 .more-note {
@@ -347,19 +497,27 @@ async function clearGraph() {
 
 .more-label {
   display: block;
-  font-size: 11.5px;
-  color: var(--label-2);
   margin-bottom: 4px;
+  font: 700 10.5px/1.2 var(--nb-mono);
+  letter-spacing: 0.08em;
+  color: #5e5e58;
+  text-transform: uppercase;
 }
 
 .more-input {
   width: 100%;
-  height: 30px;
+  height: 32px;
   padding: 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1.5px solid rgba(18, 18, 16, 0.28);
+  border-radius: 2px;
   font-size: 12px;
   background: #fff;
+  outline: none;
+}
+
+.more-input:focus {
+  border-color: var(--nb-ink);
+  box-shadow: 3px 3px 0 var(--nb-acid);
 }
 
 .more-tip {
@@ -375,14 +533,14 @@ async function clearGraph() {
   width: 100%;
   height: 28px;
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: 2px;
   font-size: 12px;
   color: var(--label);
   text-align: left;
 }
 
 .more-row:hover {
-  background: var(--fill);
+  background: rgba(238, 255, 0, 0.42);
 }
 
 .more-row.rel {
@@ -421,7 +579,7 @@ async function clearGraph() {
 .more-sep {
   height: 1px;
   margin: 10px 0;
-  background: var(--line);
+  background: rgba(18, 18, 16, 0.14);
 }
 
 .more-toggle {
@@ -437,17 +595,17 @@ async function clearGraph() {
 .nb-canvas {
   flex: 1;
   min-height: 0;
-  padding: 0 18px 18px;
   display: flex;
+  background: var(--nb-paper);
 }
 
 .nb-frame {
   flex: 1;
   width: 100%;
   border: 0;
-  border-radius: var(--radius-media);
-  background: var(--apple-black);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.24);
+  border-radius: 0;
+  background: var(--nb-paper);
+  box-shadow: none;
 }
 
 .nb-empty {
@@ -456,17 +614,24 @@ async function clearGraph() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
   padding: 24px;
-  border-radius: var(--radius-media);
-  background: var(--apple-grey);
+  background: var(--nb-paper);
   text-align: center;
 }
 
+.nb-empty-kicker {
+  font: 700 10.5px/1 var(--nb-mono);
+  letter-spacing: 0.14em;
+  color: #7c7c75;
+}
+
 .nb-empty-title {
-  font-size: 21px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-family: "Arial Black", "Segoe UI Black", "Microsoft YaHei", var(--font-sans);
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  color: var(--nb-ink);
 }
 
 .nb-empty p {
@@ -482,8 +647,31 @@ async function clearGraph() {
   flex-wrap: wrap;
   justify-content: center;
   gap: 6px;
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--label-3);
+  margin-top: 4px;
+  font: 700 11px/1 var(--nb-mono);
+  color: #6d6d66;
+}
+
+.nb-empty-types span {
+  padding: 5px 8px;
+  border: 1px solid rgba(18, 18, 16, 0.2);
+}
+
+@media (max-width: 1100px) {
+  .nb-meta {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .nb-live {
+    display: none;
+  }
+
+  .nb-build {
+    min-width: 132px;
+    padding: 0 16px;
+  }
 }
 </style>
+

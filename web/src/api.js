@@ -20,7 +20,7 @@ export function setToken(value) {
   else localStorage.removeItem('myrag_token')
 }
 
-async function request(path, { method = 'GET', body, headers = {}, raw = false } = {}) {
+async function request(path, { method = 'GET', body, headers = {}, raw = false, _retried = false } = {}) {
   const init = { method, headers: { ...headers } }
   if (token) init.headers.Authorization = `Bearer ${token}`
   if (body !== undefined) {
@@ -37,6 +37,15 @@ async function request(path, { method = 'GET', body, headers = {}, raw = false }
     res = await fetch(BASE + path, init)
   } catch (err) {
     throw new ApiError('连不上后端：确认 python api.py 已启动（默认 8600 端口）', 0)
+  }
+
+  /* 429 不直接摔给页面：首屏会并发拉好几个接口，一个被限流就整块数据缺失，
+     看起来像「页面没内容」。按 Retry-After 等一小会儿自动重试一次，
+     还不行再抛 —— 让「偶发」尽量在请求层被吸收掉。 */
+  if (res.status === 429 && !_retried) {
+    const wait = Math.min(Math.max(Number(res.headers.get('Retry-After') || 1), 0.5), 3) * 1000
+    await new Promise((resolve) => setTimeout(resolve, wait))
+    return request(path, { method, body, headers, raw, _retried: true })
   }
 
   const text = await res.text()
@@ -108,6 +117,70 @@ export const api = {
     const data = text ? JSON.parse(text) : null
     if (!res.ok) throw new ApiError((data && (data.error || data.message)) || '上传失败', res.status)
     return data
+  },
+
+  /**
+   * 批量上传：一次请求带多个文件。
+   * 后端不会同步解析，直接返回 job，进度去任务条里看 —— 几十个文件
+   * 逐个 await 会让浏览器排满连接，而用户其实只想「丢进去就好」。
+   */
+  async uploadBatch(files) {
+    const form = new FormData()
+    for (const file of files) form.append('files', file)
+    const res = await fetch(BASE + '/upload/batch', {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    })
+    const text = await res.text()
+    const data = text ? JSON.parse(text) : null
+    if (!res.ok) throw new ApiError((data && (data.error || data.message)) || '批量上传失败', res.status)
+    return data
+  },
+
+  /** 后台任务列表。scope=ingest 只取入库类，不混「生成摘要」这类小活 */
+  jobs: (scope = '') => request(`/jobs${scope ? `?scope=${encodeURIComponent(scope)}` : ''}`),
+  retryJob: (id) => request(`/jobs/${id}/retry`, { method: 'POST' }),
+  resolveJob: (id, note = '') =>
+    request(`/jobs/${id}/resolve`, { method: 'POST', body: { note } }),
+
+  /**
+   * 下载文档原始文件。
+   * 不能用 <a href> 直接指过去：鉴权走 Authorization 头，普通链接带不上 token，
+   * 开新标签只会拿到 401。所以先 fetch 成 blob，再触发一次浏览器保存。
+   * kbId 只在跨库检索的引用里需要（那是别的库的文档）。
+   */
+  async downloadDocument(id, filename = '', kbId = '') {
+    const url = `${BASE}/documents/${encodeURIComponent(id)}/file${
+      kbId ? `?kb=${encodeURIComponent(kbId)}` : ''
+    }`
+    let res
+    try {
+      res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    } catch {
+      throw new ApiError('连不上后端：确认 python api.py 已启动（默认 8600 端口）', 0)
+    }
+    if (!res.ok) {
+      let detail = `下载失败（${res.status}）`
+      try {
+        const data = await res.json()
+        if (data && (data.error || data.message)) detail = data.error || data.message
+      } catch {
+        /* 错误响应不是 JSON：保留默认文案 */
+      }
+      throw new ApiError(detail, res.status)
+    }
+    const blob = await res.blob()
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = filename || 'document'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    // 立刻 revoke 会让部分浏览器取消保存，留 4 秒再回收
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 4000)
+    return true
   },
 }
 

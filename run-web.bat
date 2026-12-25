@@ -63,5 +63,5 @@ echo.
 echo   前台已就绪： http://localhost:5173/
 echo   接口服务：   http://127.0.0.1:8600
 echo.
-echo   Streamlit 那套（app.py）仍然可用，不影响。
+echo   Vue 前台已就绪，可继续在 RAG 中工作。
 exit /b 0

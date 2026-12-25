@@ -2,12 +2,59 @@
 /**
  * 系统设置：AI 模型配置（多档案、切换当前模型、测试连接）。
  * 档案存在 data/models.json；切换后下一次提问立即生效，无需重启 api.py。
+ *
+ * 数据源（飞书 / 微盘 / 钉盘 / Confluence / Git）原本是独立一页，
+ * 它本质上是"配置"，所以并到这里当一个标签页；侧栏不再单列。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import LogPanel from '../components/LogPanel.vue'
+import SourcesView from './SourcesView.vue'
 import { api } from '../api'
 import { refreshHealth, state } from '../store'
+
+/* ---------------- 分段菜单：模型 / 数据源 / 资料 / 日志 ---------------- */
+const TABS = [
+  { key: 'model', label: '模型' },
+  { key: 'sources', label: '数据源' },
+  { key: 'profile', label: '资料' },
+  { key: 'logs', label: '日志' },
+]
+const route = useRoute()
+const router = useRouter()
+const tab = ref(TABS.some((t) => t.key === route.query.tab) ? String(route.query.tab) : 'model')
+const tabIndex = computed(() => Math.max(0, TABS.findIndex((t) => t.key === tab.value)))
+
+function selectTab(key) {
+  tab.value = key
+  if (String(route.query.tab || '') !== key) {
+    router.replace({ query: { ...route.query, tab: key } })
+  }
+}
+
+// 从「数据浏览」点「去配置」进来时带 ?tab=sources，跟着切过去
+watch(
+  () => route.query.tab,
+  (value) => {
+    const next = String(value || '')
+    if (next && TABS.some((t) => t.key === next) && next !== tab.value) tab.value = next
+  },
+)
+
+const tabRefs = []
+function setTabRef(el, i) {
+  tabRefs[i] = el
+}
+
+function onTabKeydown(event, i) {
+  const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+  if (!step) return
+  event.preventDefault()
+  const next = (i + step + TABS.length) % TABS.length
+  selectTab(TABS[next].key)
+  tabRefs[next]?.focus()
+}
 
 /* ---------------- 个人资料（侧栏头像） ---------------- */
 const avatarInput = ref(null)
@@ -121,7 +168,6 @@ function openAdd(preset = null) {
 }
 
 function openEdit(m) {
-  if (m.builtin) return
   editing.value = {
     isNew: false,
     id: m.id,
@@ -234,7 +280,7 @@ async function testModel(m) {
 
 async function removeModel(m) {
   if (deletingId.value) return
-  if (!window.confirm(`删除模型档案「${m.label || m.id}」？正在使用的话会切回 .env 默认模型。`)) return
+  if (!window.confirm(`删除模型档案「${m.label || m.id}」？如果它正被使用，会自动切到列表里的第一个模型。`)) return
   deletingId.value = m.id
   modelsTip.value = ''
   try {
@@ -256,15 +302,35 @@ onMounted(loadModels)
 </script>
 
 <template>
-  <div class="view">
+  <div class="view doc-view">
     <header class="page-head">
-      <div class="page-title">
-        <span class="eyebrow">系统</span>
-        <h1>系统设置</h1>
-        <p>AI 模型、运行日志与服务配置</p>
-      </div>
-      <div class="topbar-actions">
-        <button class="btn ghost" @click="loadModels">
+      <div class="mp-toolbar">
+        <div class="tabbar" role="tablist" aria-label="系统设置视图">
+          <span
+            class="tabbar-ink"
+            :style="{ transform: `translate3d(${tabIndex * 100}%, 0, 0)` }"
+            aria-hidden="true"
+          />
+          <button
+            v-for="(t, i) in TABS"
+            :id="`sv-tab-${t.key}`"
+            :key="t.key"
+            :ref="(el) => setTabRef(el, i)"
+            class="tabbar-seg"
+            :class="{ 'is-on': tab === t.key }"
+            type="button"
+            role="tab"
+            :aria-selected="tab === t.key"
+            :aria-controls="`sv-panel-${t.key}`"
+            :tabindex="tab === t.key ? 0 : -1"
+            @click="selectTab(t.key)"
+            @keydown="onTabKeydown($event, i)"
+          >
+            {{ t.label }}
+          </button>
+        </div>
+
+        <button v-if="tab === 'model'" class="btn ghost mp-refresh" @click="loadModels">
           <Icon name="refresh" :size="14" />
           <span>刷新</span>
         </button>
@@ -272,7 +338,10 @@ onMounted(loadModels)
     </header>
 
     <div class="content">
-      <div class="panel profile-panel">
+      <!-- 数据源：原来独立一页，现在作为「配置」的一部分 -->
+      <SourcesView v-if="tab === 'sources'" embedded />
+
+      <div v-show="tab === 'profile'" class="panel profile-panel" :id="'sv-panel-profile'">
         <div class="panel-head">
           <div class="panel-title">
             <h3>个人资料</h3>
@@ -310,7 +379,7 @@ onMounted(loadModels)
         </div>
       </div>
 
-      <div class="panel model-panel">
+      <div v-show="tab === 'model'" class="panel model-panel" :id="'sv-panel-model'">
         <div class="panel-head">
           <div class="panel-title">
             <h3>AI 模型配置</h3>
@@ -344,12 +413,11 @@ onMounted(loadModels)
             :key="m.id"
             :class="{ current: m.id === modelData.active }"
           >
-            <div class="model-avatar" :class="{ builtin: m.builtin }">{{ (m.label || m.id).slice(0, 1).toUpperCase() }}</div>
+            <div class="model-avatar">{{ (m.label || m.id).slice(0, 1).toUpperCase() }}</div>
             <div class="model-main">
               <div class="model-title">
                 <b>{{ m.label || m.id }}</b>
                 <span class="model-badge current-badge" v-if="m.id === modelData.active">当前使用</span>
-                <span class="model-badge" v-if="m.builtin">.env 内置</span>
               </div>
               <div class="model-meta">
                 <span class="model-chip">{{ m.model || '未填模型' }}</span>
@@ -378,9 +446,13 @@ onMounted(loadModels)
               <button class="btn-mini" :disabled="!!testingId" @click="testModel(m)">
                 {{ testingId === m.id ? '测试中…' : '测试连接' }}
               </button>
-              <button class="btn-mini" v-if="!m.builtin" @click="openEdit(m)">编辑</button>
-              <button class="btn-mini danger" v-if="!m.builtin" :disabled="!!deletingId" @click="removeModel(m)">删除</button>
+              <button class="btn-mini" @click="openEdit(m)">编辑</button>
+              <button class="btn-mini danger" :disabled="!!deletingId" @click="removeModel(m)">删除</button>
             </div>
+          </div>
+          <div class="model-empty" v-if="!modelList.length">
+            <b>还没有模型档案</b>
+            <span>用上面的「快速添加」挑一个服务商（或点「新增模型」），填好接口地址和 Key 就能用了。</span>
           </div>
         </div>
 
@@ -450,21 +522,141 @@ onMounted(loadModels)
           </span>
         </div>
         <div class="note">
-          内置档案来自 <code>.env</code>；新增的模型保存在 <code>data/models.json</code>，密钥不会回显到页面。向量 / 重排模型仍在 <code>.env</code> 里配置。
+          模型档案全部保存在 <code>data/models.json</code>，密钥不会回显到页面；已不再从 <code>.env</code> 生成内置档案。向量 / 重排模型仍在 <code>.env</code> 里配置。
         </div>
       </div>
 
-      <LogPanel />
+      <div v-show="tab === 'logs'" :id="'sv-panel-logs'">
+        <LogPanel />
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+/* 页头只剩标签行：把全局那块大留白收掉 */
+.view > .page-head {
+  justify-content: stretch;
+  padding: 8px 28px 2px;
+}
+
+/* 分段控件（与「知识管理」同款）：模型 / 数据源 / 资料 / 日志 */
+.mp-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding-top: 10px;
+}
+
+.tabbar {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: min(100%, 480px);
+  margin-inline: auto;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(118, 118, 128, 0.14);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  isolation: isolate;
+}
+
+.tabbar-ink {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 4);
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  transition: transform 380ms var(--ease-move);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+}
+
+.tabbar-seg {
+  position: relative;
+  z-index: 1;
+  height: 34px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: #48484d;
+  user-select: none;
+  transition: color 220ms var(--ease-emphasis);
+}
+
+.tabbar-seg.is-on {
+  color: var(--label);
+  font-weight: 600;
+}
+
+.tabbar-seg:focus-visible {
+  outline: 2px solid var(--system-blue);
+  outline-offset: 2px;
+}
+
+/* 刷新按钮：白胶囊，只在「模型」标签下出现 */
+.mp-refresh {
+  flex: none;
+  height: 34px;
+  padding: 0 15px 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: #fff;
+  color: var(--label-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.mp-refresh:hover {
+  color: #0071e3;
+  border-color: rgba(0, 113, 227, 0.38);
+  background: #f6faff;
+}
+
+@media (max-width: 760px) {
+  .mp-toolbar {
+    gap: 8px;
+  }
+
+  .tabbar {
+    width: 100%;
+  }
+
+  .tabbar-seg {
+    font-size: 11.5px;
+  }
+
+  .mp-refresh span {
+    display: none;
+  }
+}
+
 .view {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+
+/* 底部贴齐左右两栏白卡：内容不满一屏时整列撑满，滚到底时日志卡直接贴主区底边 */
+.view > .content {
+  flex: 1 0 auto;
+  padding-bottom: 0;
+}
+
+.content > :last-child {
+  flex: 1 0 auto;
 }
 
 .muted {
@@ -701,6 +893,27 @@ onMounted(loadModels)
   margin-top: 8px;
 }
 
+/* 一个档案都没有时的空状态：不留一块空白，告诉用户下一步点哪儿 */
+.model-empty {
+  display: grid;
+  gap: 4px;
+  padding: 18px 16px;
+  border: 0.5px dashed var(--line);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.01);
+}
+
+.model-empty b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-1);
+}
+
+.model-empty span {
+  font-size: 12px;
+  color: var(--label-2);
+}
+
 .model-row {
   display: flex;
   align-items: flex-start;
@@ -720,11 +933,6 @@ onMounted(loadModels)
   font-weight: 600;
   color: var(--label-2);
   background: #eef0f3;
-}
-
-.model-avatar.builtin {
-  color: #6b7280;
-  background: #f1f2f4;
 }
 
 .model-row.current .model-avatar {
