@@ -109,7 +109,7 @@ def main() -> None:
             print("-" * 58)
             print("完成。请把 .env 里的配置改成：")
             print(f"    RERANK_MODEL=models/{args.model.split('/')[-1]}")
-            print("然后重启应用，用 check_config.py --load 确认已加载。")
+            print("然后重启 api.py，调用 GET /health 确认重排模型已加载。")
             return
         print("\nModelScope 失败，改用 HuggingFace 兜底…")
 
