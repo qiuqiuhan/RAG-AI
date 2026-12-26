@@ -778,6 +778,12 @@ def build_parents(
             group = []
             return
         for part in _split_group(group, max_chunks, max_chars):
+            # 按数量/字符数切段后，尾段可能只剩 1 块：这种父块文本和子块
+            # 完全一样，检索时白占一跳上下文，直接不建（该块按普通子块用）
+            if len(part) < max(min_chunks, 1):
+                for chunk in part:
+                    chunk["parent_index"] = None
+                continue
             index = len(parents)
             text = "\n\n".join(str(c.get("text") or "").strip() for c in part)
             first = part[0]
