@@ -84,8 +84,20 @@ def _resolve_model_path(model_name: str) -> str:
     return model_name
 
 
+def _onnx_reranker_ready() -> bool:
+    """安装包里是否带了 ONNX 版重排模型（带了就不用 torch）。"""
+    try:
+        from src.onnx_models import onnx_available
+
+        return onnx_available(BASE_DIR, "bge-reranker-base")
+    except Exception:
+        return False
+
+
 def _model_cached(model_name: str) -> bool:
-    """只查本地是否已有模型，绝不触发下载。"""
+    """只查本地是否已有模型，绝不触发下载。ONNX 版（安装包内置）也算有。"""
+    if _onnx_reranker_ready():
+        return True
     resolved = _resolve_model_path(model_name)
     if Path(resolved).is_dir():
         return True
@@ -241,6 +253,15 @@ def get_reranker():
         return None
 
     try:
+        # 安装包里内置的是 ONNX 版重排模型：有它就用 onnxruntime，
+        # 不需要 torch；本机开发环境没有 ONNX 文件，照旧走 CrossEncoder
+        if _onnx_reranker_ready():
+            from src.onnx_models import OnnxCrossEncoder, onnx_model_dir
+
+            _reranker = OnnxCrossEncoder(onnx_model_dir(BASE_DIR, "bge-reranker-base"))
+            _reranker_state.update(state="ok", detail="onnx")
+            return _reranker
+
         HuggingFaceCrossEncoder = _lc_community_attr(
             "langchain_community.cross_encoders", "HuggingFaceCrossEncoder"
         )

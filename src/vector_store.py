@@ -24,6 +24,7 @@ from datetime import datetime
 
 # 必须先 import config，让 HF_ENDPOINT 等环境变量在 sentence-transformers 之前生效
 from src.config import (
+    BASE_DIR,
     CHROMA_DIR,
     DEFAULT_KB_ID,
     EMBEDDING_MODEL,
@@ -219,39 +220,76 @@ def get_collection(kb_id: str, write: bool = False) -> Chroma:
     return _collections[name]
 
 
+def _onnx_embedding_backend():
+    """安装包里内置了 ONNX 版嵌入模型就用它，省掉 torch（约 700MB）。
+
+    判定顺序：EMBEDDING_BACKEND 显式指定 → 否则「有 ONNX 文件就用 ONNX」。
+    加载失败不抛错，交给调用方继续走 sentence-transformers，
+    保证本机开发环境（只有 ST 模型）行为完全不变。
+    """
+    import os
+
+    mode = (os.getenv("EMBEDDING_BACKEND") or "auto").strip().lower()
+    if mode == "st":
+        return None
+    try:
+        from src.onnx_models import OnnxEmbeddings, onnx_available, onnx_model_dir
+
+        if mode != "onnx" and not onnx_available(BASE_DIR, "bge-small-zh-v1.5"):
+            return None
+        return OnnxEmbeddings(onnx_model_dir(BASE_DIR, "bge-small-zh-v1.5"))
+    except Exception:
+        if mode == "onnx":
+            raise
+        return None
+
+
 def get_embedding_model():
-    """全项目唯一的嵌入模型实例（LangChain HuggingFaceEmbeddings，延迟加载 + 双重检查锁）。
+    """全项目唯一的嵌入模型实例（延迟加载 + 双重检查锁）。
+
+    优先用安装包内置的 ONNX 模型（不需要 torch）；没有则退回
+    LangChain HuggingFaceEmbeddings。两者接口一致，上层无感知。
 
     双重检查：外层 if 让热路径无锁；内层 if 防止两个线程同时通过外层后
     各加载一份。模型加载要十几秒，重复加载既慢又吃内存。
-    返回对象遵循 LangChain `Embeddings` 接口：embed_documents / embed_query。
     """
     global _model
     if _model is None:
         with _model_lock:
             if _model is None:
-                # 延迟导入：导入 langchain_huggingface 会连带加载 torch，光导入就要 10 秒左右。
-                # 放在这里，界面首次渲染不用等它，真正要检索时才加载。
-                from langchain_huggingface import HuggingFaceEmbeddings
+                onnx_model = _onnx_embedding_backend()
+                if onnx_model is not None:
+                    _model = onnx_model
+                else:
+                    # 延迟导入：导入 langchain_huggingface 会连带加载 torch，光导入就要 10 秒左右。
+                    # 放在这里，界面首次渲染不用等它，真正要检索时才加载。
+                    try:
+                        from langchain_huggingface import HuggingFaceEmbeddings
+                    except ImportError as exc:
+                        raise EmbeddingError(
+                            "嵌入模型不可用：安装包里的 ONNX 模型没加载成功，"
+                            "而本机也没有安装 sentence-transformers。\n\n"
+                            "请重新安装 MyRAG，或检查 models\\onnx 目录是否完整。"
+                        ) from exc
 
-                try:
-                    _model = HuggingFaceEmbeddings(
-                        model_name=EMBEDDING_MODEL,
-                        encode_kwargs={
-                            "normalize_embeddings": True,
-                            "batch_size": 32,
-                        },
-                        show_progress=False,
-                    )
-                except Exception as exc:
-                    raise EmbeddingError(
-                        f"加载嵌入模型失败：{EMBEDDING_MODEL}\n\n"
-                        f"原始错误：{type(exc).__name__}: {exc}\n\n"
-                        "排查方向：\n"
-                        "1. 首次运行需要联网下载模型（约 100MB）；\n"
-                        "2. 国内网络可在 .env 里设置 HF_ENDPOINT=https://hf-mirror.com；\n"
-                        "3. 若模型已下载过，可设置 HF_HUB_OFFLINE=1 跳过联网校验。"
-                    ) from exc
+                    try:
+                        _model = HuggingFaceEmbeddings(
+                            model_name=EMBEDDING_MODEL,
+                            encode_kwargs={
+                                "normalize_embeddings": True,
+                                "batch_size": 32,
+                            },
+                            show_progress=False,
+                        )
+                    except Exception as exc:
+                        raise EmbeddingError(
+                            f"加载嵌入模型失败：{EMBEDDING_MODEL}\n\n"
+                            f"原始错误：{type(exc).__name__}: {exc}\n\n"
+                            "排查方向：\n"
+                            "1. 首次运行需要联网下载模型（约 100MB）；\n"
+                            "2. 国内网络可在 .env 里设置 HF_ENDPOINT=https://hf-mirror.com；\n"
+                            "3. 若模型已下载过，可设置 HF_HUB_OFFLINE=1 跳过联网校验。"
+                        ) from exc
     return _model
 
 
