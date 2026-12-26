@@ -7,6 +7,18 @@
 界面是「导航 / 知识库 / 对话」三栏工作台；当前入口为 Vue 前台（`web/` + `serve_web.py`）与 HTTP 接口（`api.py`），
 共用同一套检索逻辑和同一个知识库。
 
+## 界面预览
+
+| 问答首页 | 远程文档（跨机器只读） |
+| --- | --- |
+| ![问答首页](docs/screenshots/01-chat.png) | ![远程文档](docs/screenshots/02-remote-share.png) |
+| **数据统计** | **知识管理** |
+| ![数据统计](docs/screenshots/03-stats.png) | ![知识管理](docs/screenshots/04-knowledge.png) |
+| **数据浏览（邮件接入）** | **记忆星图** |
+| ![数据浏览](docs/screenshots/05-data-browse.png) | ![记忆星图](docs/screenshots/06-memory-map.png) |
+
+> 截图是同一套界面在不同页面上的样子；里面的主机名与个人邮箱已隐去。
+
 ## 1. 功能
 
 **产品功能（八件套）**
@@ -35,6 +47,8 @@
 - 数据浏览：先看清单与入库状态，再决定同步哪一条，浏览不写库
 - 远程文档：SSH 只读共享，跨机浏览或复制进本机知识库，对方文件不可改
 - 出站安全：PII 脱敏、密级外发闸门、Prompt 注入拦截、trace_id 链路回放
+- 轻量运行时：嵌入与重排可走 ONNX（`src/onnx_models.py`），没有 ONNX 模型时自动退回
+  sentence-transformers，本机开发环境行为不变
 
 **知识管理（五项增强）**
 
@@ -300,6 +314,7 @@ cp .env.example .env
 | --- | --- | --- |
 | `LLM_MODEL` | `deepseek-flash` | 生成模型 |
 | `EMBEDDING_MODEL` | `BAAI/bge-small-zh-v1.5` | 中文嵌入模型，窗口 512 token |
+| `EMBEDDING_BACKEND` | `auto` | `auto` 有 ONNX 模型就用 ONNX、否则退回 sentence-transformers；`onnx` 强制 ONNX（不需要 torch）；`st` 强制 sentence-transformers |
 | `CHUNK_SIZE` | `360` | 切片长度（字），需小于模型窗口 |
 | `CHUNK_OVERLAP` | `60` | 相邻片段重叠字数 |
 | `TOP_K` | `4` | 最终送入模型的片段数 |
