@@ -1,6 +1,6 @@
 # MyRAG AI — RAG 知识库系统
 
-[![Release](https://img.shields.io/github/v/release/qiuqiuhan/RAG-AI?label=%E5%AE%89%E8%A3%85%E5%8C%85)](https://github.com/qiuqiuhan/RAG-AI/releases/latest)
+**Windows 安装包**：[下载 MyRAG-Setup-1.0.0.exe (394 MB)](https://github.com/qiuqiuhan/RAG-AI/releases/latest)　·　不装安装包看第 3 节从源码跑
 
 基于 **LangChain** 的 RAG 知识库问答系统（Vue 3 网页前台 + LangChain / LangGraph 运行时 + Chroma 向量库 + DeepSeek），
 带 **技能中心**、**插件（Tool）系统** 与 **企业级多租户能力**：
