@@ -1,11 +1,23 @@
 # MyRAG AI — RAG 知识库系统
 
+[![Release](https://img.shields.io/github/v/release/qiuqiuhan/RAG-AI?label=%E5%AE%89%E8%A3%85%E5%8C%85)](https://github.com/qiuqiuhan/RAG-AI/releases/latest)
+
 基于 **LangChain** 的 RAG 知识库问答系统（Vue 3 网页前台 + LangChain / LangGraph 运行时 + Chroma 向量库 + DeepSeek），
 带 **技能中心**、**插件（Tool）系统** 与 **企业级多租户能力**：
 既可以是个人单机问答工具（`AUTH_ENABLED=false`），也可以是多部门共用、
 按账号隔离的团队知识库平台。
 界面是「导航 / 知识库 / 对话」三栏工作台；当前入口为 Vue 前台（`web/` + `serve_web.py`）与 HTTP 接口（`api.py`），
 共用同一套检索逻辑和同一个知识库。
+
+## 安装包（Windows 10/11 · 64 位）
+
+不想配 Python 环境的话直接下安装包：**[MyRAG-Setup-1.0.0.exe](https://github.com/qiuqiuhan/RAG-AI/releases/latest)**
+（约 394 MB，内置嵌入 / 重排的 ONNX 模型，不需要 torch、也不用另外下模型）。
+
+装完双击图标即可：接口服务 `127.0.0.1:8600` 与前台 `127.0.0.1:8787` 自动起来，首次检索前模型预热要几十秒；
+大模型 Key 在「系统设置 → 模型」里填自己的，安装包不预置任何密钥。
+
+> 安装包放在 Release 附件里而不是仓库里：GitHub 单文件上限 100 MB，二进制也不该进版本历史。
 
 ## 界面预览
 
