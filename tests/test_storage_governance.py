@@ -145,24 +145,64 @@ def main() -> int:
     stub.SentenceTransformer = lambda name, **kwargs: (calls.append(name), CountingModel())[1]
     from unittest.mock import patch
 
+    import os as _os
+
+    # 安装包内置 ONNX 模型时默认走 ONNX 后端，这里的桩只对 ST 路径有效，
+    # 所以显式切回 ST：本段要验证的是「ST 后端并发只构建一次」这个契约。
+    _prev_backend = _os.environ.get("EMBEDDING_BACKEND")
+    _os.environ["EMBEDDING_BACKEND"] = "st"
     vs.reset_embedding_model()
-    with patch.dict("sys.modules", {"sentence_transformers": stub}):
-        barrier = threading.Barrier(8)
+    try:
+        with patch.dict("sys.modules", {"sentence_transformers": stub}):
+            barrier = threading.Barrier(8)
 
-        def worker():
-            barrier.wait()
-            vs.get_embedding_model()
+            def worker():
+                barrier.wait()
+                vs.get_embedding_model()
 
-        threads = [threading.Thread(target=worker) for _ in range(8)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        first = vs.get_embedding_model()
-        second = vs.get_embedding_model()
+            threads = [threading.Thread(target=worker) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            first = vs.get_embedding_model()
+            second = vs.get_embedding_model()
+    finally:
+        if _prev_backend is None:
+            _os.environ.pop("EMBEDDING_BACKEND", None)
+        else:
+            _os.environ["EMBEDDING_BACKEND"] = _prev_backend
     check("并发只加载一次模型", len(calls) == 1, f"实际 {len(calls)} 次")
     check("返回同一个实例", first is second)
     vs.reset_embedding_model()
+
+    # ONNX 后端（安装包真正用的路径）同样必须只有一个实例
+    try:
+        from src.onnx_models import onnx_available
+
+        if onnx_available(vs.BASE_DIR, "bge-small-zh-v1.5"):
+            vs.reset_embedding_model()
+            got: list = []
+            lock = threading.Lock()
+            barrier = threading.Barrier(8)
+
+            def worker_onnx():
+                barrier.wait()
+                m = vs.get_embedding_model()
+                with lock:
+                    got.append(m)
+
+            threads = [threading.Thread(target=worker_onnx) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            check("ONNX 并发只构建一个实例", len({id(m) for m in got}) == 1,
+                  f"{len({id(m) for m in got})} 个不同实例")
+            check("ONNX 返回同一个实例", vs.get_embedding_model() is got[0])
+            vs.reset_embedding_model()
+    finally:
+        vs.reset_embedding_model()
 
     # ---------- 4. 表格处理统一 ----------
     print("\n[表格与清洗统一]")
